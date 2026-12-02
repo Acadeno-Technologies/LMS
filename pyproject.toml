@@ -1,0 +1,16 @@
+[project]
+name = "acadeno-lms"
+version = "0.1.0"
+description = "Acadeno LMS Django project"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "django",
+    "django-cors-headers>=4.9.0",
+    "djangorestframework>=3.18.3",
+    "djangorestframework-simplejwt>=5.5.1",
+    "psycopg[binary]>=3.3.9",
+    "python-dotenv>=1.2.4",
+]
+
+[tool.uv.workspace]

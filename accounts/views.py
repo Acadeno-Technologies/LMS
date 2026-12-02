@@ -1,0 +1,1141 @@
+import datetime
+from django.utils import timezone
+from django.db import models
+from rest_framework import generics, permissions, status
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from .models import (
+    User,
+    Trainer,
+    Student,
+    Course,
+    Attendance,
+    AttendanceStatus,
+    TrainerTask,
+    TrainerCourse,
+    TaskStatus,
+    Batch,
+    Enrollment,
+    ClassSession,
+    SessionTopic,
+    Assignment,
+    AssignmentSubmission,
+    Complaint,
+    ComplaintCategory,
+    LeaveRequest,
+    LeaveType,
+    MockInterview,
+    Module,
+    ModuleProgress,
+    MentorProfile,
+    InternProfile,
+    Domain,
+    SyllabusModule,
+)
+from .serializers import CustomTokenObtainPairSerializer, TrainerSerializer, StudentSerializer
+
+
+# ==========================================
+# REST API (JWT) Views
+# ==========================================
+
+class CustomTokenObtainPairView(TokenObtainPairView):
+    serializer_class = CustomTokenObtainPairSerializer
+
+
+class CurrentUserView(APIView):
+    """
+    Returns the authenticated user details along with profile info.
+    Requires Bearer <JWT_ACCESS_TOKEN> in Authorization header.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if user.is_staff or user.is_superuser or user.role in ['admin', 'ADMIN']:
+            effective_role = 'ADMIN'
+        elif user.role in ['trainer', 'TRAINER', 'mentor', 'MENTOR']:
+            effective_role = 'MENTOR'
+        elif user.role in ['student', 'STUDENT', 'intern', 'INTERN']:
+            effective_role = 'INTERN'
+        else:
+            effective_role = user.role
+
+        data = {
+            'id': user.id,
+            'username': user.username,
+            'email': user.email,
+            'first_name': user.first_name,
+            'last_name': user.last_name,
+            'role': effective_role,
+            'is_staff': user.is_staff,
+        }
+
+        if hasattr(user, 'trainer_profile'):
+            profile = user.trainer_profile
+            data['trainer_profile'] = {
+                'id': profile.id,
+                'name': profile.name,
+                'designation': profile.designation,
+                'domain': profile.course.name if profile.course else None,
+                'phone': profile.phone,
+            }
+        elif hasattr(user, 'student_profile'):
+            profile = user.student_profile
+            data['student_profile'] = {
+                'id': profile.id,
+                'name': profile.name,
+                'domain': profile.course.name if profile.course else None,
+                'track': profile.track,
+            }
+
+        return Response(data)
+
+
+# ============================================================
+# COMPREHENSIVE TRAINER DASHBOARD & OPERATIONS
+# ============================================================
+
+class MentorDashboardAPIView(APIView):
+    """
+    GET /api/dashboard/mentor/
+    Complete Trainer Workspace returning all trainer-related fields:
+    Profile, Batches, Today's Session, Attendance, Tasks, Students, Assignments, Leave, Complaints
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        today = timezone.localdate()
+        is_admin = getattr(request.user, 'role', '').upper() == 'ADMIN' or request.user.is_superuser or request.user.is_staff
+
+        if not trainer:
+            trainer_id = request.query_params.get('trainer_id')
+            if trainer_id:
+                trainer = Trainer.objects.filter(id=trainer_id).first()
+            if not trainer:
+                trainer = Trainer.objects.first()
+            if not trainer and not is_admin:
+                return Response({'error': 'Trainer profile not found for this user.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # 1. Batches
+        if is_admin:
+            trainer_id = request.query_params.get('trainer_id')
+            if trainer_id:
+                batches = Batch.objects.filter(trainer_id=trainer_id).select_related('course', 'trainer')
+            else:
+                batches = Batch.objects.all().select_related('course', 'trainer')
+        else:
+            batches = Batch.objects.filter(
+                models.Q(trainer=trainer) | models.Q(course=trainer.course)
+            ).distinct().select_related('course', 'trainer') if trainer else Batch.objects.all().select_related('course', 'trainer')
+
+        batches_data = []
+        for b in batches:
+            total_m = Module.objects.filter(course_duration__course=b.course).count() if b.course else 0
+            done_m = ModuleProgress.objects.filter(
+                enrollment__batch=b,
+                is_done=True
+            ).values('module_id').distinct().count() if b.course else 0
+            prog = round((done_m / total_m) * 100) if total_m > 0 else 65
+
+            st_count = b.enrollments.count()
+            if st_count == 0 and b.course:
+                st_count = Student.objects.filter(course=b.course).count()
+
+            batches_data.append({
+                'id': b.id,
+                'name': b.name,
+                'course_name': b.course.name if b.course else '—',
+                'course_id': b.course.id if b.course else None,
+                'timing': b.timing or 'Standard Hours',
+                'schedule': b.timing or 'Active Schedule',
+                'start_date': str(b.start_date) if b.start_date else '—',
+                'end_date': str(b.end_date) if b.end_date else '—',
+                'students_count': st_count,
+                'progress': prog,
+            })
+
+        # 2. Students Handled
+        if is_admin and not request.query_params.get('trainer_id'):
+            students = Student.objects.all().select_related('course').order_by('name')
+        else:
+            students = Student.objects.filter(
+                models.Q(enrollments__batch__in=batches) |
+                (models.Q(course=trainer.course) if trainer and trainer.course else models.Q()) |
+                (models.Q(course__course_trainers__trainer=trainer) if trainer else models.Q())
+            ).distinct().order_by('name')
+            if not students.exists():
+                students = Student.objects.all().select_related('course').order_by('name')
+
+        # 3. Today's Class Session
+        session = ClassSession.objects.filter(trainer=trainer, session_date=today).first()
+        session_data = {
+            'id': session.id,
+            'batch_id': session.batch.id if session.batch else None,
+            'batch_name': session.batch.name if session.batch else '—',
+            'summary': session.summary or '',
+            'homework': session.homework or '',
+            'start_time': str(session.start_time) if session.start_time else '',
+            'end_time': str(session.end_time) if session.end_time else '',
+        } if session else None
+
+        # 4. Tasks Assigned to Trainer
+        tasks = TrainerTask.objects.filter(trainer=trainer).select_related('student', 'assigned_by').order_by('-deadline', '-id')
+        tasks_data = [
+            {
+                'id': t.id,
+                'title': t.title,
+                'topic': t.topic or '',
+                'student_id': t.student_id,
+                'student_name': t.student.name if t.student else 'All Students',
+                'student_reg_no': getattr(t.student, 'reg_no', f"STU-{t.student.id:04d}") if t.student else '',
+                'description': t.description,
+                'desc': t.desc,
+                'deadline': str(t.deadline) if t.deadline else str(today),
+                'status': t.status,
+                'remarks': t.remarks or '',
+                'created_on': str(t.created_on) if t.created_on else '',
+                'completed_on': str(t.completed_on) if t.completed_on else '',
+                'is_self_planned': (t.assigned_by_id == request.user.id),
+                'assigned_by': 'You (Self-planned)' if t.assigned_by_id == request.user.id else (t.assigned_by.get_full_name() or t.assigned_by.username if t.assigned_by else 'Admin'),
+            }
+            for t in tasks
+        ]
+        open_tasks = [t for t in tasks if t.status != 'completed']
+
+        # 5. Today's Attendance Overview
+        today_att = Attendance.objects.filter(attendance_date=today, student__in=students)
+        present_count = today_att.filter(status__in=['present', 'late', 'P', 'L']).count()
+        absent_count = today_att.filter(status__in=['absent', 'A']).count()
+        total_att = today_att.count()
+        att_rate = round((present_count / total_att) * 100) if total_att > 0 else 0
+
+        # Student Roster
+        att_map = {a.student_id: a.status for a in today_att}
+        students_data = [
+            {
+                'id': s.id,
+                'name': s.name,
+                'email': s.email or s.user.email,
+                'phone': s.phone or 'Not provided',
+                'track': s.track or (s.course.name if s.course else 'General'),
+                'course_name': s.course.name if s.course else 'General',
+                'batch': s.enrollments.first().batch.name if s.enrollments.exists() and s.enrollments.first().batch else 'Batch B1',
+                'placement_status': s.get_placement_status_display(),
+                'status': s.get_status_display(),
+                'attendance_today': att_map.get(s.id, 'unmarked'),
+            }
+            for s in students
+        ]
+
+        # 6. Assignments
+        assignments = Assignment.objects.filter(trainer=trainer).order_by('-assigned_on', 'id')
+        assignments_data = [
+            {
+                'id': a.id,
+                'title': a.title,
+                'batch_name': a.batch.name if a.batch else '—',
+                'description': a.description,
+                'assigned_on': str(a.assigned_on) if a.assigned_on else '',
+                'due_date': str(a.due_date) if a.due_date else 'No due date',
+                'max_score': a.max_score,
+                'submissions_count': a.submissions.count(),
+            }
+            for a in assignments
+        ]
+
+        # 7. Leave Requests
+        leaves = LeaveRequest.objects.filter(trainer=trainer).order_by('-applied_at')
+        leaves_data = [
+            {
+                'id': lr.id,
+                'leave_type': lr.get_leave_type_display(),
+                'from_date': str(lr.from_date),
+                'to_date': str(lr.to_date),
+                'reason': lr.reason,
+                'status': lr.status,
+                'review_note': lr.review_note or '',
+                'applied_at': lr.applied_at.strftime('%Y-%m-%d') if lr.applied_at else '',
+            }
+            for lr in leaves
+        ]
+
+        # 8. Complaints
+        complaints = Complaint.objects.filter(trainer=trainer).order_by('-created_at')
+        complaints_data = [
+            {
+                'id': c.id,
+                'category': c.get_category_display(),
+                'subject': c.subject,
+                'description': c.description,
+                'status': c.status,
+                'admin_response': c.admin_response or '',
+                'created_at': c.created_at.strftime('%Y-%m-%d') if c.created_at else '',
+            }
+            for c in complaints
+        ]
+
+        return Response({
+            'trainer': {
+                'id': trainer.id if trainer else 0,
+                'name': trainer.name if trainer else (request.user.get_full_name() or request.user.username),
+                'designation': (trainer.designation if trainer else 'Senior Trainer') or 'Senior Trainer',
+                'email': (trainer.company_email if trainer else None) or request.user.email,
+                'phone': (trainer.phone if trainer else None) or 'Not provided',
+                'experience': float(trainer.experience_years) if trainer and trainer.experience_years else 0,
+                'joined': str(trainer.joined_on) if trainer and trainer.joined_on else '—',
+                'course_name': trainer.course.name if trainer and trainer.course else 'General',
+                'pin': trainer.pin if trainer else None,
+            },
+            'metrics': {
+                'students_count': len(students),
+                'batches_count': len(batches_data),
+                'present_today': present_count,
+                'absent_today': absent_count,
+                'attendance_rate': att_rate,
+                'open_tasks_count': len(open_tasks),
+                'assignments_count': len(assignments_data),
+            },
+            'batches': batches_data,
+            'today_session': session_data,
+            'students': students_data,
+            'tasks': tasks_data,
+            'assignments': assignments_data,
+            'leave_requests': leaves_data,
+            'complaints': complaints_data,
+        })
+
+
+class TrainerSessionLogAPIView(APIView):
+    """
+    POST /api/trainer/session/
+    Save what was taught today, homework, and session timings.
+    Body: {"batch_id": 1, "summary": "...", "homework": "...", "start_time": "10:00", "end_time": "13:00"}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        if not trainer:
+            return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+
+        today = timezone.localdate()
+        batch_id = request.data.get('batch_id')
+        batch = Batch.objects.filter(pk=batch_id, trainer=trainer).first() if batch_id else Batch.objects.filter(trainer=trainer).first()
+
+        if not batch:
+            return Response({'error': 'Valid batch not found for this trainer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        summary = request.data.get('summary', '')
+        homework = request.data.get('homework', '')
+        start_time = request.data.get('start_time') or None
+        end_time = request.data.get('end_time') or None
+
+        session, created = ClassSession.objects.update_or_create(
+            batch=batch,
+            session_date=today,
+            defaults={
+                'trainer': trainer,
+                'summary': summary,
+                'homework': homework,
+                'start_time': start_time,
+                'end_time': end_time,
+            }
+        )
+        return Response({
+            'success': True,
+            'message': 'Class session logged successfully.',
+            'session_id': session.id,
+            'batch_name': batch.name,
+            'summary': session.summary,
+            'homework': session.homework,
+        })
+
+
+class TrainerAttendanceMarkAPIView(APIView):
+    """
+    GET  /api/trainer/attendance/?date=YYYY-MM-DD
+    Returns day-to-day attendance records for all students under this trainer for a given date.
+
+    POST /api/trainer/attendance/
+    Trainer marks or updates attendance for their students on any given date.
+    Body: 
+      Single: {"student_id": 1, "status": "present", "date": "2026-11-30", "note": ""}
+      Batch:  {"date": "2026-11-30", "records": [{"student_id": 1, "status": "present"}, ...]}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        is_admin = getattr(request.user, 'role', '').upper() == 'ADMIN' or request.user.is_superuser or request.user.is_staff
+        if not trainer and not is_admin:
+            return Response({'error': 'Trainer or Admin profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+
+        date_param = request.query_params.get('date')
+        if date_param:
+            try:
+                target_date = datetime.date.fromisoformat(str(date_param).strip())
+            except ValueError:
+                target_date = timezone.localdate()
+        else:
+            target_date = timezone.localdate()
+
+        if is_admin:
+            students = Student.objects.select_related('course').all().order_by('name')
+        else:
+            students = Student.objects.filter(
+                models.Q(enrollments__batch__trainer=trainer) |
+                models.Q(course=trainer.course) |
+                models.Q(course__course_trainers__trainer=trainer)
+            ).distinct().order_by('name')
+
+        att_records = {
+            att.student_id: {
+                'status': att.status,
+                'note': att.note,
+                'id': att.id,
+                'marked_by': att.marked_by.name if att.marked_by else '',
+            }
+            for att in Attendance.objects.filter(attendance_date=target_date, student__in=students).select_related('marked_by')
+        }
+
+        records = [
+            {
+                'student_id': s.id,
+                'name': s.name,
+                'reg_no': getattr(s, 'reg_no', f"STU-{s.id:04d}"),
+                'track': s.track or (s.course.name if s.course else 'General'),
+                'course_name': s.course.name if s.course else 'General',
+                'photo_url': s.photo_url or '',
+                'status': att_records.get(s.id, {}).get('status', None),
+                'note': att_records.get(s.id, {}).get('note', ''),
+                'marked_by': att_records.get(s.id, {}).get('marked_by', ''),
+                'attendance_id': att_records.get(s.id, {}).get('id', None),
+            }
+            for s in students
+        ]
+
+        present_count = sum(1 for r in records if r['status'] in ['present', 'P'])
+        late_count = sum(1 for r in records if r['status'] in ['late', 'L'])
+        absent_count = sum(1 for r in records if r['status'] in ['absent', 'A'])
+        halfday_count = sum(1 for r in records if r['status'] in ['halfday', 'HD', 'half_day'])
+        unmarked_count = sum(1 for r in records if not r['status'])
+
+        return Response({
+            'date': str(target_date),
+            'records': records,
+            'present_count': present_count,
+            'late_count': late_count,
+            'absent_count': absent_count,
+            'halfday_count': halfday_count,
+            'unmarked_count': unmarked_count,
+            'total_students': len(records),
+        })
+
+    def post(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        is_admin = getattr(request.user, 'role', '').upper() == 'ADMIN' or request.user.is_superuser or request.user.is_staff
+        if not trainer and not is_admin:
+            return Response({'error': 'Trainer or Admin profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+
+        date_param = request.data.get('date')
+        if date_param:
+            try:
+                target_date = datetime.date.fromisoformat(str(date_param).strip())
+            except ValueError:
+                target_date = timezone.localdate()
+        else:
+            target_date = timezone.localdate()
+
+        records_data = request.data.get('records', [])
+        single_student_id = request.data.get('student_id')
+        if single_student_id:
+            records_data = [{
+                'student_id': single_student_id,
+                'status': request.data.get('status', 'present'),
+                'note': request.data.get('note', ''),
+            }]
+
+        updated = 0
+        for item in records_data:
+            s_id = item.get('student_id')
+            st_val = item.get('status', 'present')
+            note = item.get('note', '')
+            if s_id and st_val:
+                try:
+                    student = Student.objects.get(id=s_id)
+                    enrollment = student.enrollments.first()
+                    marked_by_val = trainer
+                    if not marked_by_val and student.course and student.course.primary_trainers.first():
+                        marked_by_val = student.course.primary_trainers.first()
+
+                    Attendance.objects.update_or_create(
+                        student=student,
+                        attendance_date=target_date,
+                        defaults={
+                            'status': st_val,
+                            'marked_by': marked_by_val,
+                            'note': note,
+                            'enrollment': enrollment,
+                        }
+                    )
+                    updated += 1
+                except Student.DoesNotExist:
+                    continue
+
+        return Response({'success': True, 'updated_count': updated, 'date': str(target_date)})
+
+
+class TrainerTaskCreateListAPIView(APIView):
+    """
+    GET  /api/trainer/tasks/ -> List tasks for the authenticated trainer
+    POST /api/trainer/tasks/ -> Trainer adds day-to-day expected task completion
+    Body: {
+        "title": "Complete Chapter 4 with Batch A",
+        "description": "Cover ORM relations and queries",
+        "deadline": "2026-11-27",  // expected completion date (defaults to today)
+        "status": "pending" | "in_progress" | "completed",
+        "remarks": "..."
+    }
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        if not trainer:
+            return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+        
+        tasks = TrainerTask.objects.filter(trainer=trainer).select_related('student', 'assigned_by').order_by('-deadline', '-id')
+        data = [
+            {
+                'id': t.id,
+                'title': t.title,
+                'topic': t.topic or '',
+                'student_id': t.student_id,
+                'student_name': t.student.name if t.student else 'All Students',
+                'student_reg_no': getattr(t.student, 'reg_no', f"STU-{t.student.id:04d}") if t.student else '',
+                'description': t.description,
+                'deadline': str(t.deadline) if t.deadline else '',
+                'status': t.status,
+                'remarks': t.remarks or '',
+                'created_on': str(t.created_on) if t.created_on else '',
+                'completed_on': str(t.completed_on) if t.completed_on else '',
+                'is_self_planned': (t.assigned_by_id == request.user.id),
+                'assigned_by': 'You (Self-planned)' if t.assigned_by_id == request.user.id else (t.assigned_by.get_full_name() or t.assigned_by.username if t.assigned_by else 'Admin'),
+            }
+            for t in tasks
+        ]
+        return Response(data)
+
+    def post(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        if not trainer:
+            return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+        
+        title = request.data.get('title', '').strip()
+        if not title:
+            return Response({'error': 'Task title is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        topic = request.data.get('topic', '').strip()
+        student_id = request.data.get('student_id')
+        student = None
+        if student_id:
+            try:
+                student = Student.objects.filter(id=student_id).first()
+            except Exception:
+                student = None
+
+        description = request.data.get('description', '') or request.data.get('desc', '')
+        deadline = request.data.get('deadline') or str(timezone.localdate())
+        task_status = request.data.get('status', TaskStatus.PENDING)
+
+        # Normalize status
+        if task_status in ['todo']:
+            task_status = TaskStatus.PENDING
+        elif task_status in ['progress']:
+            task_status = TaskStatus.IN_PROGRESS
+        elif task_status in ['done']:
+            task_status = TaskStatus.COMPLETED
+        elif task_status not in [c[0] for c in TaskStatus.choices]:
+            task_status = TaskStatus.PENDING
+
+        remarks = request.data.get('remarks', '').strip()
+
+        task = TrainerTask.objects.create(
+            trainer=trainer,
+            title=title,
+            topic=topic,
+            student=student,
+            description=description,
+            deadline=deadline,
+            status=task_status,
+            assigned_by=request.user,
+            remarks=remarks,
+            created_on=timezone.localdate(),
+            completed_on=timezone.localdate() if task_status == TaskStatus.COMPLETED else None,
+        )
+
+        from notifications.utils import notify_admins
+        notify_admins(
+            title='New Trainer Task Logged',
+            message=f"{trainer.name} added task: {task.title} (Due {task.deadline}).",
+            category='task',
+            link='/daily-tasks',
+            exclude_user_id=request.user.id,
+        )
+
+        return Response({
+            'success': True,
+            'id': task.id,
+            'title': task.title,
+            'topic': task.topic,
+            'student_id': task.student_id,
+            'student_name': task.student.name if task.student else 'All Students',
+            'student_reg_no': getattr(task.student, 'reg_no', f"STU-{task.student.id:04d}") if task.student else '',
+            'description': task.description,
+            'deadline': str(task.deadline),
+            'status': task.status,
+            'remarks': task.remarks,
+            'created_on': str(task.created_on),
+            'completed_on': str(task.completed_on) if task.completed_on else None,
+            'is_self_planned': True,
+            'assigned_by': 'You (Self-planned)',
+            'message': 'Expected daily task added successfully and settled with Admin.',
+        }, status=status.HTTP_201_CREATED)
+
+
+class TrainerTaskStatusAPIView(APIView):
+    """
+    POST /api/trainer/tasks/<pk>/status/
+    Trainer updates status and remarks on their assigned task.
+    Body: {"status": "pending" | "in_progress" | "completed", "remarks": "..."}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        try:
+            task = TrainerTask.objects.get(pk=pk, trainer=trainer)
+            new_status = request.data.get('status')
+            remarks = request.data.get('remarks')
+
+            if new_status:
+                if new_status in ['todo']:
+                    new_status = 'pending'
+                elif new_status in ['progress']:
+                    new_status = 'in_progress'
+                elif new_status in ['done']:
+                    new_status = 'completed'
+
+                task.status = new_status
+                if new_status == 'completed':
+                    task.completed_on = timezone.localdate()
+                else:
+                    task.completed_on = None
+
+            if remarks is not None:
+                task.remarks = remarks
+
+            task.save()
+            return Response({
+                'success': True,
+                'id': task.id,
+                'status': task.status,
+                'remarks': task.remarks,
+                'completed_on': str(task.completed_on) if task.completed_on else None,
+                'message': 'Task status updated and synchronized with Admin.',
+            })
+        except TrainerTask.DoesNotExist:
+            return Response({'error': 'Task not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    def delete(self, request, pk):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        try:
+            task = TrainerTask.objects.get(pk=pk, trainer=trainer)
+            task.delete()
+            return Response({'success': True, 'message': 'Task deleted successfully.'})
+        except TrainerTask.DoesNotExist:
+            return Response({'error': 'Task not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class TrainerLeaveRequestAPIView(APIView):
+    """
+    POST /api/trainer/leave/
+    Trainer applies for leave.
+    Body: {"leave_type": "casual"|"sick"|"emergency"|"other", "from_date": "...", "to_date": "...", "reason": "..."}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        if not trainer:
+            return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+
+        l_type = request.data.get('leave_type', 'casual')
+        from_d = request.data.get('from_date')
+        to_d = request.data.get('to_date')
+        reason = request.data.get('reason', '')
+
+        if not from_d or not to_d or not reason:
+            return Response({'error': 'from_date, to_date, and reason are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        leave = LeaveRequest.objects.create(
+            trainer=trainer,
+            leave_type=l_type,
+            from_date=from_d,
+            to_date=to_d,
+            reason=reason,
+            status='pending',
+        )
+
+        from notifications.utils import notify_admins
+        notify_admins(
+            title='Trainer Leave Request',
+            message=f"{trainer.name} requested {l_type} leave ({from_d} to {to_d}).",
+            category='leave',
+            link='/admin-dashboard',
+        )
+
+        return Response({
+            'success': True,
+            'message': 'Leave application submitted to admin.',
+            'id': leave.id,
+            'status': leave.status,
+        }, status=status.HTTP_201_CREATED)
+
+
+class TrainerComplaintAPIView(APIView):
+    """
+    POST /api/trainer/complaints/
+    Trainer submits a concern/complaint.
+    Body: {"category": "student_issue"|"infrastructure"|"schedule"|"admin_support", "subject": "...", "description": "..."}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        if not trainer:
+            return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+
+        cat = request.data.get('category', 'infrastructure')
+        subj = request.data.get('subject', '')
+        desc = request.data.get('description', '')
+
+        if not subj or not desc:
+            return Response({'error': 'subject and description are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        comp = Complaint.objects.create(
+            trainer=trainer,
+            category=cat,
+            subject=subj,
+            description=desc,
+            status='open',
+        )
+        return Response({
+            'success': True,
+            'message': 'Complaint submitted to institute administration.',
+            'id': comp.id,
+            'status': comp.status,
+        }, status=status.HTTP_201_CREATED)
+
+
+class TrainerAssignmentCreateAPIView(APIView):
+    """
+    POST /api/trainer/assignments/
+    Trainer creates a new batch assignment.
+    Body: {"batch_id": 1, "title": "...", "description": "...", "due_date": "YYYY-MM-DD", "max_score": 10}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        if not trainer:
+            return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+
+        batch_id = request.data.get('batch_id')
+        batch = Batch.objects.filter(pk=batch_id, trainer=trainer).first() if batch_id else Batch.objects.filter(trainer=trainer).first()
+
+        if not batch:
+            return Response({'error': 'Valid batch not found for this trainer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        title = request.data.get('title')
+        desc = request.data.get('description', '')
+        due_d = request.data.get('due_date') or (timezone.localdate() + timezone.timedelta(days=7))
+        max_s = int(request.data.get('max_score', 10))
+
+        if not title:
+            return Response({'error': 'title is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        assignment = Assignment.objects.create(
+            batch=batch,
+            trainer=trainer,
+            title=title,
+            description=desc,
+            due_date=due_d,
+            max_score=max_s,
+        )
+        return Response({
+            'success': True,
+            'id': assignment.id,
+            'title': assignment.title,
+            'batch_name': batch.name,
+            'due_date': str(assignment.due_date),
+            'message': 'Assignment published to batch.',
+        }, status=status.HTTP_201_CREATED)
+
+
+# ============================================================
+# STUDENT DASHBOARD & LEGACY COMPATIBILITY
+# ============================================================
+
+class StudentDashboardAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        student_profile = getattr(request.user, 'student_profile', None) or getattr(request.user, 'intern_profile', None)
+        if not student_profile:
+            return Response({'error': 'Student profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        attendances = Attendance.objects.filter(student=student_profile)
+        total_days = len(attendances)
+        present_days = sum(1 for a in attendances if a.status in ['present', 'late', 'P', 'L'])
+        attendance_pct = round((present_days / total_days * 100), 1) if total_days > 0 else 0
+
+        enrollment = student_profile.enrollments.first()
+        fee_structure = getattr(enrollment, 'fee', None) if enrollment else None
+        placement = student_profile.placements.first()
+
+        mocks = [
+            {
+                'id': m.id,
+                'date': str(m.interview_date),
+                'round_type': m.get_round_display(),
+                'score': float(m.score) if m.score else None,
+                'feedback': m.feedback,
+            }
+            for m in student_profile.mock_interviews.all()[:5]
+        ]
+
+        return Response({
+            'student_name': student_profile.name,
+            'domain_name': student_profile.course.name if student_profile.course else 'General',
+            'track': student_profile.track or 'General Track',
+            'batch': enrollment.batch.name if enrollment and enrollment.batch else 'Regular',
+            'intern_id': f"STU-{student_profile.id:04d}",
+            'attendance_pct': attendance_pct,
+            'total_days': total_days,
+            'present_days': present_days,
+            'placement_status': student_profile.get_placement_status_display(),
+            'net_fee': float(fee_structure.net_amount) if fee_structure else 0,
+            'mocks': mocks,
+        })
+
+
+class TrainerCurrentOrListView(APIView):
+    """
+    GET /api/trainer/ and /api/trainer/profile/
+    Returns the current trainer's profile when authenticated,
+    or allows filtering by ?id=<id>, ?trainer_id=<id>, ?username=<username>.
+    If unauthenticated and no query param, returns all trainers.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        user = request.user
+        trainer = None
+
+        t_id = request.query_params.get('id') or request.query_params.get('trainer_id')
+        if t_id:
+            try:
+                trainer = Trainer.objects.select_related('user', 'department', 'course').filter(id=t_id).first()
+            except (ValueError, TypeError):
+                pass
+        elif request.query_params.get('username'):
+            trainer = Trainer.objects.select_related('user', 'department', 'course').filter(user__username=request.query_params.get('username')).first()
+
+        if not trainer and user and user.is_authenticated:
+            if hasattr(user, 'trainer_profile'):
+                trainer = user.trainer_profile
+            elif user.role in ['trainer', 'TRAINER', 'mentor', 'MENTOR']:
+                trainer = Trainer.objects.select_related('user', 'department', 'course').filter(user=user).first()
+
+        if trainer:
+            serializer = TrainerSerializer(trainer)
+            return Response(serializer.data)
+
+        trainers = Trainer.objects.select_related('user', 'department', 'course').all()
+        serializer = TrainerSerializer(trainers, many=True)
+        return Response(serializer.data)
+
+
+class TrainerListAPIView(generics.ListCreateAPIView):
+    queryset = Trainer.objects.select_related('user', 'department', 'course').all()
+    serializer_class = TrainerSerializer
+    permission_classes = [permissions.AllowAny]
+
+
+class TrainerDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = Trainer.objects.select_related('user', 'department', 'course').all()
+    serializer_class = TrainerSerializer
+    permission_classes = [permissions.AllowAny]
+
+
+class StudentListAPIView(generics.ListCreateAPIView):
+    serializer_class = StudentSerializer
+    permission_classes = [permissions.AllowAny]
+
+    def get_queryset(self):
+        queryset = Student.objects.select_related('user', 'course').prefetch_related('enrollments__batch__trainer').all().order_by('id')
+        user = self.request.user
+
+        # 1. If requesting user is a Trainer, restrict strictly to their assigned students
+        trainer = None
+        if user and user.is_authenticated:
+            if hasattr(user, 'trainer_profile'):
+                trainer = user.trainer_profile
+            elif user.role in ['trainer', 'TRAINER', 'mentor', 'MENTOR']:
+                trainer = Trainer.objects.filter(user=user).first()
+
+        # 2. Allow admin or client to filter by trainer (?trainer_id=<id> or ?trainer=<id>)
+        param_trainer_id = self.request.query_params.get('trainer_id') or self.request.query_params.get('trainer')
+        if param_trainer_id:
+            try:
+                t = Trainer.objects.filter(id=param_trainer_id).first()
+                if t:
+                    trainer = t
+            except (ValueError, TypeError):
+                pass
+
+        if trainer:
+            queryset = queryset.filter(
+                models.Q(enrollments__batch__trainer=trainer) |
+                models.Q(course=trainer.course) |
+                models.Q(course__course_trainers__trainer=trainer)
+            ).distinct()
+        elif user and user.is_authenticated and not (user.is_staff or user.is_superuser or user.role in ['admin', 'ADMIN']):
+            if hasattr(user, 'student_profile'):
+                queryset = queryset.filter(id=user.student_profile.id)
+            elif user.role in ['student', 'STUDENT', 'intern', 'INTERN']:
+                queryset = queryset.filter(user=user)
+
+        # Optional batch filter: ?batch_id=<id> or ?batch=<id>
+        batch_id = self.request.query_params.get('batch_id') or self.request.query_params.get('batch')
+        if batch_id:
+            queryset = queryset.filter(enrollments__batch_id=batch_id).distinct()
+
+        # Optional course filter: ?course_id=<id> or ?domain_id=<id> or ?domain=<id>
+        course_id = self.request.query_params.get('course_id') or self.request.query_params.get('domain_id') or self.request.query_params.get('domain')
+        if course_id:
+            queryset = queryset.filter(course_id=course_id).distinct()
+
+        # Optional search filter
+        search = self.request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search) |
+                models.Q(user__username__icontains=search) |
+                models.Q(user__email__icontains=search)
+            ).distinct()
+
+        return queryset
+
+
+class StudentDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = StudentSerializer
+    permission_classes = [permissions.AllowAny]
+
+    def get_queryset(self):
+        queryset = Student.objects.select_related('user', 'course').prefetch_related('enrollments__batch__trainer').all()
+        user = self.request.user
+        trainer = None
+        if user and user.is_authenticated:
+            if hasattr(user, 'trainer_profile'):
+                trainer = user.trainer_profile
+            elif user.role in ['trainer', 'TRAINER', 'mentor', 'MENTOR']:
+                trainer = Trainer.objects.filter(user=user).first()
+
+        if trainer and not (user.is_staff or user.is_superuser or user.role in ['admin', 'ADMIN']):
+            queryset = queryset.filter(
+                models.Q(enrollments__batch__trainer=trainer) |
+                models.Q(course=trainer.course) |
+                models.Q(course__course_trainers__trainer=trainer)
+            ).distinct()
+
+        return queryset
+
+
+# ============================================================
+# STUDENT CUSTOM MODULE PROXY VIEWS
+# ============================================================
+
+from admin_portal.views import (
+    StudentCustomModuleListView as StudentCustomModuleProxyView,
+    StudentCustomModuleDetailView as StudentCustomModuleDetailProxyView,
+    StudentCustomModuleReorderView as StudentCustomModuleReorderProxyView,
+    StudentAssignSyllabusView as StudentAssignSyllabusProxyView,
+    StudentCourseStatusUpdateView as StudentCourseStatusUpdateProxyView,
+    StudentCustomTopicToggleView as StudentCustomTopicToggleProxyView,
+    StudentCustomTopicManageView as StudentCustomTopicManageProxyView,
+    AttendanceDetailView as AttendanceDetailProxyView,
+    StudentAttendanceCreateOrUpdateView as StudentAttendanceCreateOrUpdateProxyView,
+)
+
+
+class CalendarEventsAPIView(APIView):
+    """
+    GET /api/calendar/?start=YYYY-MM-DD&end=YYYY-MM-DD
+    Unified calendar feed for Admin and Trainer dashboards.
+    Aggregates ClassSessions, TrainerTasks, Assignments, MockInterviews, and LeaveRequests.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        today = timezone.localdate()
+        start_str = request.query_params.get('start')
+        end_str = request.query_params.get('end')
+
+        try:
+            start_date = datetime.date.fromisoformat(start_str) if start_str else (today.replace(day=1) - datetime.timedelta(days=7))
+        except ValueError:
+            start_date = today.replace(day=1) - datetime.timedelta(days=7)
+
+        try:
+            end_date = datetime.date.fromisoformat(end_str) if end_str else (today.replace(day=1) + datetime.timedelta(days=42))
+        except ValueError:
+            end_date = today.replace(day=1) + datetime.timedelta(days=42)
+
+        user = request.user
+        is_admin = user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+
+        trainer = None
+        if not is_admin:
+            trainer = getattr(user, 'trainer_profile', None) or Trainer.objects.filter(user=user).first()
+        else:
+            param_trainer = request.query_params.get('trainer_id')
+            if param_trainer and param_trainer != 'ALL':
+                trainer = Trainer.objects.filter(id=param_trainer).first()
+
+        events = []
+
+        # 1. Class Sessions
+        sessions_qs = ClassSession.objects.select_related('batch', 'trainer').filter(
+            session_date__gte=start_date, session_date__lte=end_date
+        )
+        if trainer:
+            sessions_qs = sessions_qs.filter(trainer=trainer)
+        for s in sessions_qs:
+            events.append({
+                'id': f'session-{s.id}',
+                'type': 'session',
+                'date': str(s.session_date),
+                'title': s.summary[:60] if s.summary else f"{s.batch.name} Session",
+                'subtitle': f"Batch: {s.batch.name}" if s.batch else 'Class Session',
+                'status': 'completed' if s.session_date <= today else 'scheduled',
+                'trainer_name': s.trainer.name if s.trainer else '',
+                'batch_name': s.batch.name if s.batch else '',
+                'time': f"{s.start_time.strftime('%H:%M') if s.start_time else ''}" + (f" - {s.end_time.strftime('%H:%M')}" if s.end_time else ''),
+                'color': '#2563eb',
+                'bg': '#dbeafe',
+            })
+
+        # 2. Trainer Tasks (by deadline)
+        tasks_qs = TrainerTask.objects.select_related('trainer', 'student').filter(
+            deadline__gte=start_date, deadline__lte=end_date
+        )
+        if trainer:
+            tasks_qs = tasks_qs.filter(trainer=trainer)
+        for t in tasks_qs:
+            events.append({
+                'id': f'task-{t.id}',
+                'type': 'task',
+                'date': str(t.deadline),
+                'title': t.title,
+                'subtitle': t.topic or (f"Student: {t.student.name}" if t.student else 'Batch Task'),
+                'status': t.status,
+                'trainer_name': t.trainer.name if t.trainer else '',
+                'student_name': t.student.name if t.student else '',
+                'color': '#7c3aed' if t.status != 'completed' else '#16a34a',
+                'bg': '#ede9fe' if t.status != 'completed' else '#dcfce7',
+            })
+
+        # 3. Assignments (by due_date)
+        assign_qs = Assignment.objects.select_related('batch', 'trainer', 'module').filter(
+            due_date__gte=start_date, due_date__lte=end_date
+        )
+        if trainer:
+            assign_qs = assign_qs.filter(trainer=trainer)
+        for a in assign_qs:
+            events.append({
+                'id': f'assignment-{a.id}',
+                'type': 'assignment',
+                'date': str(a.due_date),
+                'title': f"Due: {a.title}",
+                'subtitle': f"Batch: {a.batch.name}" if a.batch else 'Assignment',
+                'status': 'due',
+                'trainer_name': a.trainer.name if a.trainer else '',
+                'batch_name': a.batch.name if a.batch else '',
+                'color': '#ea580c',
+                'bg': '#ffedd5',
+            })
+
+        # 4. Mock Interviews
+        mocks_qs = MockInterview.objects.select_related('student', 'student__course').filter(
+            interview_date__gte=start_date, interview_date__lte=end_date
+        )
+        if trainer:
+            mocks_qs = mocks_qs.filter(
+                models.Q(student__enrollments__batch__trainer=trainer) |
+                models.Q(student__course=trainer.course)
+            ).distinct()
+        for m in mocks_qs:
+            events.append({
+                'id': f'mock-{m.id}',
+                'type': 'mock',
+                'date': str(m.interview_date),
+                'title': f"Mock ({m.get_round_display()}): {m.student.name}",
+                'subtitle': f"Interviewer: {m.interviewer or 'Assigned Panel'}",
+                'status': m.status,
+                'student_name': m.student.name,
+                'color': '#0d9488',
+                'bg': '#ccfbf1',
+            })
+
+        # 5. Trainer Leave Requests (expanded across date range)
+        leaves_qs = LeaveRequest.objects.select_related('trainer').filter(
+            from_date__lte=end_date, to_date__gte=start_date
+        )
+        if trainer:
+            leaves_qs = leaves_qs.filter(trainer=trainer)
+        for lr in leaves_qs:
+            cur = max(lr.from_date, start_date)
+            last = min(lr.to_date, end_date)
+            while cur <= last:
+                events.append({
+                    'id': f'leave-{lr.id}-{cur}',
+                    'type': 'leave',
+                    'date': str(cur),
+                    'title': f"Leave: {lr.trainer.name} ({lr.get_leave_type_display()})",
+                    'subtitle': lr.reason[:80] if lr.reason else lr.status,
+                    'status': lr.status,
+                    'trainer_name': lr.trainer.name,
+                    'color': '#dc2626',
+                    'bg': '#fee2e2',
+                })
+                cur += datetime.timedelta(days=1)
+
+        return Response({
+            'start': str(start_date),
+            'end': str(end_date),
+            'count': len(events),
+            'events': events,
+        })
+
+
+
+
+
+
