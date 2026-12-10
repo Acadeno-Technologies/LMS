@@ -155,3 +155,60 @@ class AccountsAuthTests(TestCase):
         admin_cal_res = self.client.get('/api/calendar/?start=2026-12-01&end=2026-12-31')
         self.assertEqual(admin_cal_res.status_code, status.HTTP_200_OK)
         self.assertTrue(any(ev['title'] == 'Trainer Calendar Task' and ev['date'] == '2026-12-15' for ev in admin_cal_res.data['events']))
+
+    def test_admin_special_day_crud_and_trainer_visibility(self):
+        # Trainer cannot create a special day
+        self.client.force_authenticate(user=self.trainer_user)
+        forbidden_create = self.client.post('/api/calendar/special-days/', {
+            'date': '2026-12-25',
+            'title': 'Christmas Day',
+            'category': 'holiday',
+        }, format='json')
+        self.assertEqual(forbidden_create.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin creates Christmas Day on 2026-12-25
+        self.client.force_authenticate(user=self.admin_user)
+        create_res = self.client.post('/api/calendar/special-days/', {
+            'date': '2026-12-25',
+            'title': 'Christmas Day',
+            'category': 'holiday',
+            'description': 'Institute closed for Christmas',
+        }, format='json')
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        special_day_id = create_res.data['special_day_id']
+
+        # Trainer sees Christmas Day in /api/calendar/ and cannot delete it
+        self.client.force_authenticate(user=self.trainer_user)
+        cal_res = self.client.get('/api/calendar/?start=2026-12-01&end=2026-12-31')
+        self.assertEqual(cal_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(
+            ev['type'] == 'special' and ev['title'] == 'Christmas Day' and ev['date'] == '2026-12-25'
+            for ev in cal_res.data['events']
+        ))
+        forbidden_delete = self.client.delete(f'/api/calendar/special-days/{special_day_id}/')
+        self.assertEqual(forbidden_delete.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin deletes the special day and it is removed from calendar
+        self.client.force_authenticate(user=self.admin_user)
+        del_res = self.client.delete(f'/api/calendar/special-days/{special_day_id}/')
+        self.assertEqual(del_res.status_code, status.HTTP_200_OK)
+        cal_after = self.client.get('/api/calendar/?start=2026-12-01&end=2026-12-31')
+        self.assertFalse(any(ev['type'] == 'special' and ev['title'] == 'Christmas Day' for ev in cal_after.data['events']))
+
+    def test_trainer_cannot_submit_duplicate_overlapping_leave(self):
+        self.client.force_authenticate(user=self.trainer_user)
+        first = self.client.post('/api/trainer/leave/', {
+            'leave_type': 'casual',
+            'from_date': '2026-12-20',
+            'to_date': '2026-12-21',
+            'reason': 'Family event',
+        }, format='json')
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+
+        duplicate = self.client.post('/api/trainer/leave/', {
+            'leave_type': 'sick',
+            'from_date': '2026-12-21',
+            'to_date': '2026-12-22',
+            'reason': 'Second overlapping request',
+        }, format='json')
+        self.assertEqual(duplicate.status_code, status.HTTP_400_BAD_REQUEST)

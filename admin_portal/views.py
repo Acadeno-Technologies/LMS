@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.db import models
 from django.utils import timezone
 from rest_framework import generics, status, permissions
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
@@ -21,6 +22,8 @@ from accounts.models import (
     CourseDuration,
     Module,
     Topic,
+    LeaveRequest,
+    LeaveStatus,
 )
 from .permissions import IsInstituteAdmin, IsTrainerOrAdmin, IsTrainerOnly
 from .serializers import (
@@ -47,20 +50,25 @@ class AdminDashboardView(APIView):
 
     def get(self, request):
         today = timezone.now().date()
-        students_count = InternProfile.objects.count()
+        students_count = InternProfile.objects.exclude(status__in=['pending_verification', 'blacklisted']).count()
         trainers_count = MentorProfile.objects.count()
         domains_count = Domain.objects.count()
 
-        # Today's attendance
-        today_attendance = Attendance.objects.filter(attendance_date=today)
-        present_today = today_attendance.filter(status__in=['present', 'late', 'P', 'L']).count()
-        today_total = today_attendance.count()
+        # Today's attendance (evaluated once with select_related for reuse below)
+        today_attendance = list(Attendance.objects.filter(attendance_date=today).select_related('marked_by'))
+        present_today = sum(1 for a in today_attendance if a.status in ['present', 'late', 'P', 'L'])
+        today_total = len(today_attendance)
         today_pct = round(present_today / today_total * 100) if today_total > 0 else 0
 
-        # Course tiles
+        # Course tiles & lowest-progress domain (single prefetched query)
+        all_domains = list(
+            Domain.objects.prefetch_related(
+                'primary_students', 'primary_trainers', 'durations__modules'
+            )
+        )
         courses_tiles = []
-        for d in Domain.objects.prefetch_related('primary_students', 'primary_trainers')[:4]:
-            modules = d.syllabus_modules.all()
+        for d in all_domains[:4]:
+            modules = [m for dur in d.durations.all() for m in dur.modules.all()]
             total_mods = len(modules)
             done_mods = sum(1 for m in modules if m.is_done)
             progress = round(done_mods / total_mods * 100) if total_mods > 0 else 0
@@ -68,30 +76,30 @@ class AdminDashboardView(APIView):
             courses_tiles.append({
                 'id': d.id,
                 'name': d.name,
-                'students_count': d.primary_students.count(),
+                'students_count': len(d.primary_students.all()),
                 'trainer_name': trainers,
                 'progress': progress,
             })
 
-        # Attendance chart (last 10 sessions)
-        attendance_chart = []
-        dates_recorded = list(
-            Attendance.objects.order_by('-attendance_date')
-            .values_list('attendance_date', flat=True)
-            .distinct()[:10]
+        # Attendance chart (last 10 sessions in 1 aggregated query)
+        chart_rows = list(
+            Attendance.objects.values('attendance_date')
+            .annotate(
+                total=models.Count('id'),
+                present=models.Count('id', filter=models.Q(status__in=['present', 'late', 'P', 'L'])),
+            )
+            .order_by('-attendance_date')[:10]
         )
-        dates_recorded.reverse()
-        for dt in dates_recorded:
-            records = Attendance.objects.filter(attendance_date=dt)
-            total = records.count()
-            present = records.filter(status__in=['present', 'late', 'P', 'L']).count()
-            pct = round(present / total * 100) if total > 0 else 0
-            attendance_chart.append({
-                'date': str(dt),
-                'day': dt.day,
-                'month': dt.strftime('%b'),
-                'pct': pct,
-            })
+        chart_rows.reverse()
+        attendance_chart = [
+            {
+                'date': str(row['attendance_date']),
+                'day': row['attendance_date'].day,
+                'month': row['attendance_date'].strftime('%b'),
+                'pct': round(row['present'] / row['total'] * 100) if row['total'] > 0 else 0,
+            }
+            for row in chart_rows
+        ]
 
         # Trainers list
         hues = [262, 285, 310, 336, 215, 172]
@@ -110,7 +118,7 @@ class AdminDashboardView(APIView):
 
         # Live alerts
         alerts = []
-        if today_attendance.exists():
+        if today_total > 0:
             alerts.append({
                 'type': 'ok',
                 'text': f"Today's attendance is saved at {today_pct}% present.",
@@ -127,10 +135,10 @@ class AdminDashboardView(APIView):
 
         lowest_domain = None
         lowest_pr = 100
-        for d in Domain.objects.prefetch_related('durations__modules')[:10]:
-            mods = Module.objects.filter(course_duration__course=d)
-            if mods.exists():
-                pr = round(sum(1 for m in mods if m.is_done) / mods.count() * 100)
+        for d in all_domains[:10]:
+            mods = [m for dur in d.durations.all() for m in dur.modules.all()]
+            if mods:
+                pr = round(sum(1 for m in mods if m.is_done) / len(mods) * 100)
                 if pr < lowest_pr:
                     lowest_pr = pr
                     lowest_domain = d
@@ -153,6 +161,7 @@ class AdminDashboardView(APIView):
                 'student_id': t.student_id,
                 'student_name': t.student.name if t.student else 'All Students',
                 'student_reg_no': getattr(t.student, 'reg_no', f"STU-{t.student.id:04d}") if t.student else '',
+                'student_topics': t.student_topics or [],
                 'title': t.title,
                 'description': t.description,
                 'deadline': str(t.deadline) if t.deadline else '',
@@ -173,7 +182,7 @@ class AdminDashboardView(APIView):
                 'status': att.status,
                 'marked_by': att.marked_by.name if att.marked_by else 'Admin'
             }
-            for att in Attendance.objects.filter(attendance_date=today)
+            for att in today_attendance
         }
         students_daily_attendance = [
             {
@@ -188,17 +197,36 @@ class AdminDashboardView(APIView):
             for s in students_all
         ]
 
+        leave_requests_data = [
+            {
+                'id': lr.id,
+                'trainer_id': lr.trainer_id,
+                'trainer_name': lr.trainer.name if lr.trainer else 'Trainer',
+                'trainer_course': lr.trainer.course.name if lr.trainer and lr.trainer.course else 'General',
+                'leave_type': lr.leave_type,
+                'leave_type_display': lr.get_leave_type_display(),
+                'from_date': str(lr.from_date),
+                'to_date': str(lr.to_date),
+                'reason': lr.reason,
+                'status': lr.status,
+                'review_note': lr.review_note or '',
+                'applied_at': lr.applied_at.strftime('%Y-%m-%d') if lr.applied_at else '',
+            }
+            for lr in LeaveRequest.objects.select_related('trainer', 'trainer__course').order_by('-applied_at')[:20]
+        ]
+
         return Response({
             'banner_date': today.strftime("%B %d, %Y"),
             'students_count': students_count,
             'trainers_count': trainers_count,
             'domains_count': domains_count,
-            'present_today': present_today if today_attendance.exists() else '—',
+            'present_today': present_today if today_total > 0 else '—',
             'courses_tiles': courses_tiles,
             'attendance_chart': attendance_chart,
             'trainers_list': trainers_list,
             'trainer_daily_tasks': trainer_tasks_data,
             'students_daily_attendance': students_daily_attendance,
+            'leave_requests': leave_requests_data,
             'alerts': alerts,
         })
 
@@ -214,9 +242,16 @@ class AdminTrainerListCreateView(generics.ListCreateAPIView):
     """
     permission_classes = [IsInstituteAdmin]
     serializer_class = AdminTrainerSerializer
-    queryset = Trainer.objects.select_related(
-        'user', 'department', 'course'
-    ).prefetch_related('tasks').all()
+    queryset = (
+        Trainer.objects.select_related('user', 'department', 'course')
+        .annotate(
+            annotated_students_count=models.Count('students', distinct=True),
+            annotated_open_tasks_count=models.Count(
+                'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+            ),
+        )
+        .all()
+    )
 
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
@@ -234,9 +269,16 @@ class AdminTrainerDetailView(generics.RetrieveUpdateDestroyAPIView):
     """
     permission_classes = [IsInstituteAdmin]
     serializer_class = AdminTrainerSerializer
-    queryset = Trainer.objects.select_related(
-        'user', 'department', 'course'
-    ).prefetch_related('tasks').all()
+    queryset = (
+        Trainer.objects.select_related('user', 'department', 'course')
+        .annotate(
+            annotated_students_count=models.Count('students', distinct=True),
+            annotated_open_tasks_count=models.Count(
+                'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+            ),
+        )
+        .all()
+    )
 
 
 # ============================================================
@@ -271,9 +313,8 @@ class AdminStudentListCreateView(generics.ListCreateAPIView):
 
         if trainer:
             qs = qs.filter(
-                models.Q(enrollments__batch__trainer=trainer) |
-                models.Q(course=trainer.course) |
-                models.Q(course__course_trainers__trainer=trainer)
+                models.Q(trainer=trainer) |
+                models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
             ).distinct()
 
         domain_id = self.request.query_params.get('domain') or self.request.query_params.get('course_id')
@@ -307,14 +348,27 @@ class AdminCourseListCreateView(generics.ListCreateAPIView):
     GET  /api/admin/courses/ - List all courses with progress and metrics
     POST /api/admin/courses/ - Create a new course
     """
-    permission_classes = [IsInstituteAdmin]
     serializer_class = AdminCourseSerializer
 
+    def get_permissions(self):
+        if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return [IsTrainerOrAdmin()]
+        return [IsInstituteAdmin()]
+
     def get_queryset(self):
-        qs = Course.objects.prefetch_related('durations__modules').all()
+        qs = (
+            Course.objects.prefetch_related(
+                'durations__modules',
+                'primary_trainers',
+                'course_trainers__trainer',
+            )
+            .annotate(
+                annotated_students_count=models.Count('primary_students', distinct=True),
+            )
+            .all()
+        )
         search = self.request.query_params.get('search')
         if search:
-            from django.db import models
             qs = qs.filter(
                 models.Q(name__icontains=search) | models.Q(category__icontains=search) | models.Q(description__icontains=search)
             )
@@ -328,9 +382,13 @@ class AdminCourseDetailView(generics.RetrieveUpdateDestroyAPIView):
     """
     GET, PUT, PATCH, DELETE /api/admin/courses/<pk>/
     """
-    permission_classes = [IsInstituteAdmin]
     serializer_class = AdminCourseSerializer
     queryset = Course.objects.prefetch_related('primary_students', 'primary_trainers', 'durations__modules').all()
+
+    def get_permissions(self):
+        if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return [IsTrainerOrAdmin()]
+        return [IsInstituteAdmin()]
 
 
 # ============================================================
@@ -344,6 +402,7 @@ class AdminSyllabusListCreateView(generics.ListCreateAPIView):
     """
     permission_classes = [IsTrainerOrAdmin]
     serializer_class = AdminSyllabusSerializer
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
 
 
@@ -439,6 +498,16 @@ class AdminSyllabusListCreateView(generics.ListCreateAPIView):
 
     def _save_topics(self, module):
         raw_topics = self.request.data.get('topics')
+        if isinstance(raw_topics, str):
+            raw_str = raw_topics.strip()
+            if raw_str.startswith('['):
+                try:
+                    import json
+                    raw_topics = json.loads(raw_str)
+                except Exception:
+                    raw_topics = [t.strip() for t in raw_str.split(',') if t.strip()]
+            else:
+                raw_topics = [t.strip() for t in raw_str.split(',') if t.strip()]
         if isinstance(raw_topics, list):
             for idx, item in enumerate(raw_topics, start=1):
                 t_title = item.get('title') if isinstance(item, dict) else str(item).strip()
@@ -456,7 +525,8 @@ class AdminSyllabusDetailView(generics.RetrieveUpdateDestroyAPIView):
     """
     permission_classes = [IsTrainerOrAdmin]
     serializer_class = AdminSyllabusSerializer
-    queryset = SyllabusModule.objects.all()
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    queryset = Module.objects.all()
 
 
 class AdminSyllabusToggleDoneView(APIView):
@@ -843,7 +913,7 @@ class StudentCourseStatusUpdateView(APIView):
     Also allows updating placement_status if provided.
     Body: { "status": "completed", "placement_status": "placement_ready" }
     """
-    permission_classes = [IsTrainerOnly]
+    permission_classes = [IsTrainerOrAdmin]
 
     def post(self, request, student_id):
         student = Student.objects.filter(id=student_id).first()
@@ -854,7 +924,7 @@ class StudentCourseStatusUpdateView(APIView):
         new_placement = request.data.get('placement_status', '').strip().lower()
 
         # Map common aliases (e.g. 'pending' -> 'active' or keep string representation)
-        valid_statuses = {'active', 'completed', 'dropped', 'pending', 'in_progress', 'on_hold'}
+        valid_statuses = {'active', 'completed', 'dropped', 'pending', 'in_progress', 'on_hold', 'blacklisted'}
         if new_status and new_status not in valid_statuses:
             return Response(
                 {'error': f"Invalid status '{new_status}'. Allowed values: active, in_progress, completed, pending, dropped"},
@@ -895,18 +965,40 @@ class AdminAttendanceReportView(APIView):
     Default timeframe is 'week' (1 Week, 6 working days: Mon–Sat).
     Supports timeframe=week|all|date, scope=all, student_id=<id>
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         timeframe = request.query_params.get('timeframe', 'week')
         scope = request.query_params.get('scope', 'all')
         student_id = request.query_params.get('student_id')
+        trainer_id = request.query_params.get('trainer_id')
 
         today = timezone.localdate()
         monday = today - timedelta(days=today.weekday())
         saturday = monday + timedelta(days=5)
 
-        records = Attendance.objects.select_related('student', 'enrollment__student', 'marked_by')
+        records = Attendance.objects.select_related(
+            'student__course', 'enrollment__student', 'enrollment__course', 'marked_by'
+        )
+
+        user = request.user
+        is_admin = user.is_authenticated and (user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN')
+        if user.is_authenticated and not is_admin:
+            trainer = getattr(user, 'trainer_profile', None) or Trainer.objects.filter(user=user).first()
+            if trainer:
+                records = records.filter(
+                    models.Q(student__trainer=trainer) |
+                    models.Q(student__trainer__isnull=True, student__enrollments__batch__trainer=trainer)
+                ).distinct()
+
+        if is_admin and trainer_id and trainer_id != 'ALL':
+            try:
+                records = records.filter(
+                    models.Q(student__trainer_id=trainer_id) |
+                    models.Q(student__trainer__isnull=True, student__enrollments__batch__trainer_id=trainer_id)
+                ).distinct()
+            except (ValueError, TypeError):
+                pass
 
         if student_id:
             try:
@@ -928,12 +1020,12 @@ class AdminAttendanceReportView(APIView):
         else:
             timeframe_label = 'All Time'
 
-        records = records.distinct().order_by('-attendance_date', '-id')
+        records_list = list(records.distinct().order_by('-attendance_date', '-id'))
 
-        present = records.filter(status__in=['present', 'P']).count()
-        late = records.filter(status__in=['late', 'L']).count()
-        halfday = records.filter(status__in=['halfday', 'half_day', 'H']).count()
-        leave = records.filter(status__in=['leave', 'absent', 'A']).count()
+        present = sum(1 for a in records_list if a.status in ('present', 'P'))
+        late = sum(1 for a in records_list if a.status in ('late', 'L'))
+        halfday = sum(1 for a in records_list if a.status in ('halfday', 'half_day', 'H'))
+        leave = sum(1 for a in records_list if a.status in ('leave', 'absent', 'A'))
 
         recorded_count = present + late + halfday + leave
         if timeframe == 'week' and student_id:
@@ -941,7 +1033,7 @@ class AdminAttendanceReportView(APIView):
             total = max(6, recorded_count)
             divisor = total if total > 0 else 6
         else:
-            total = records.count()
+            total = len(records_list)
             divisor = total if total > 0 else 1
 
         present_pct = round((present / divisor * 100), 1) if total > 0 else 0
@@ -951,13 +1043,17 @@ class AdminAttendanceReportView(APIView):
 
         pct = round(((present + (halfday * 0.5) + (late * 0.8)) / divisor * 100), 1) if total > 0 else 100.0
 
+        by_date = {}
+        for a in records_list:
+            by_date.setdefault(a.attendance_date, []).append(a)
+
         days_map = {0: 'Mon', 1: 'Tue', 2: 'Wed', 3: 'Thu', 4: 'Fri', 5: 'Sat'}
         week_days = []
         for i in range(6):
             d = monday + timedelta(days=i)
-            day_records = records.filter(attendance_date=d)
+            day_records = by_date.get(d, [])
             if student_id:
-                rec = day_records.first()
+                rec = day_records[0] if day_records else None
                 s_val = rec.status if rec else 'unmarked'
                 week_days.append({
                     'day': days_map.get(i),
@@ -967,16 +1063,50 @@ class AdminAttendanceReportView(APIView):
                     'color': '#16a34a' if s_val in ['present', 'P'] else ('#d97706' if s_val in ['late', 'L'] else ('#ea580c' if s_val in ['halfday', 'half_day', 'H'] else ('#dc2626' if s_val in ['leave', 'absent', 'A'] else '#94a3b8'))),
                 })
             else:
-                p_cnt = day_records.filter(status__in=['present', 'P']).count()
-                t_cnt = day_records.count()
+                p_cnt = sum(1 for a in day_records if a.status in ('present', 'P'))
+                l_cnt = sum(1 for a in day_records if a.status in ('late', 'L'))
+                h_cnt = sum(1 for a in day_records if a.status in ('halfday', 'half_day', 'H'))
+                a_cnt = sum(1 for a in day_records if a.status in ('leave', 'absent', 'A'))
+                t_cnt = len(day_records)
+
+                if t_cnt == 0:
+                    day_label = 'No sessions'
+                    day_color = '#94a3b8'
+                elif t_cnt == 1:
+                    if p_cnt == 1:
+                        day_label, day_color = 'Present', '#16a34a'
+                    elif l_cnt == 1:
+                        day_label, day_color = 'Late', '#d97706'
+                    elif h_cnt == 1:
+                        day_label, day_color = 'Half Day', '#ea580c'
+                    elif a_cnt == 1:
+                        day_label, day_color = 'Leave', '#dc2626'
+                    else:
+                        day_label, day_color = 'Unmarked', '#94a3b8'
+                else:
+                    day_label = f"{p_cnt}/{t_cnt} Present"
+                    if l_cnt > 0:
+                        day_label = f"{day_label} · {l_cnt} Late"
+                    if p_cnt == t_cnt:
+                        day_color = '#16a34a'
+                    elif p_cnt > 0 or l_cnt > 0 or h_cnt > 0:
+                        day_color = '#d97706'
+                    elif a_cnt == t_cnt:
+                        day_color = '#dc2626'
+                    else:
+                        day_color = '#94a3b8'
+
                 week_days.append({
                     'day': days_map.get(i),
                     'date': str(d),
                     'status': 'summary',
                     'present_count': p_cnt,
+                    'late_count': l_cnt,
+                    'halfday_count': h_cnt,
+                    'absent_count': a_cnt,
                     'total_count': t_cnt,
-                    'label': f"{p_cnt}/{t_cnt} Present" if t_cnt > 0 else 'No sessions',
-                    'color': '#16a34a' if (t_cnt > 0 and p_cnt == t_cnt) else ('#d97706' if p_cnt > 0 else '#94a3b8'),
+                    'label': day_label,
+                    'color': day_color,
                 })
 
         breakdown = [
@@ -1043,8 +1173,10 @@ class AdminAttendanceReportView(APIView):
                     'status': a.status,
                     'note': a.note or '',
                     'marked_by': a.marked_by.name if a.marked_by else 'Trainer',
+                    'marked_time': timezone.localtime(a.marked_at).strftime('%I:%M %p') if a.marked_at else '',
+                    'marked_at': a.marked_at.isoformat() if a.marked_at else '',
                 }
-                for a in records[:100]
+                for a in (records_list if timeframe == 'date' else records_list[:500])
             ]
         }
         return Response(data)
@@ -1301,6 +1433,7 @@ class AdminTaskStatusView(APIView):
     def post(self, request, pk):
         try:
             task = TrainerTask.objects.get(pk=pk)
+            item_id = request.data.get('item_id')
             new_status = request.data.get('status')
             status_map = {
                 'todo': 'pending',
@@ -1310,17 +1443,44 @@ class AdminTaskStatusView(APIView):
                 'in_progress': 'in_progress',
                 'completed': 'completed',
             }
-            if new_status not in status_map:
-                return Response({'error': 'Invalid status. Must be pending, in_progress, or completed.'}, status=status.HTTP_400_BAD_REQUEST)
 
-            mapped_status = status_map[new_status]
-            task.status = mapped_status
-            if mapped_status == 'completed':
-                task.completed_on = timezone.localdate()
-                task.done_at = task.completed_on
+            if item_id is not None and isinstance(task.student_topics, list) and len(task.student_topics) > 0:
+                updated_topics = []
+                for entry in task.student_topics:
+                    e = dict(entry)
+                    if str(e.get('id')) == str(item_id):
+                        if 'completed' in request.data:
+                            e['completed'] = bool(request.data.get('completed'))
+                        else:
+                            e['completed'] = not bool(e.get('completed'))
+                    updated_topics.append(e)
+                task.student_topics = updated_topics
+                done_cnt = sum(1 for e in updated_topics if e.get('completed'))
+                if done_cnt == len(updated_topics):
+                    task.status = 'completed'
+                    task.completed_on = timezone.localdate()
+                elif done_cnt > 0:
+                    task.status = 'in_progress'
+                    task.completed_on = None
+                else:
+                    task.status = 'pending'
+                    task.completed_on = None
             else:
-                task.completed_on = None
-                task.done_at = None
+                if new_status not in status_map:
+                    return Response({'error': 'Invalid status. Must be pending, in_progress, or completed.'}, status=status.HTTP_400_BAD_REQUEST)
+
+                mapped_status = status_map[new_status]
+                task.status = mapped_status
+                if mapped_status == 'completed':
+                    task.completed_on = timezone.localdate()
+                else:
+                    task.completed_on = None
+
+                if isinstance(task.student_topics, list) and len(task.student_topics) > 0:
+                    task.student_topics = [
+                        {**dict(e), 'completed': (mapped_status == 'completed')}
+                        for e in task.student_topics
+                    ]
 
             remarks = request.data.get('remarks')
             if remarks is not None:
@@ -1331,9 +1491,9 @@ class AdminTaskStatusView(APIView):
                 'id': task.id,
                 'title': task.title,
                 'status': task.status,
+                'student_topics': task.student_topics or [],
                 'remarks': task.remarks,
                 'completed_on': str(task.completed_on) if task.completed_on else None,
-                'done_at': str(task.done_at) if task.done_at else None,
             })
         except TrainerTask.DoesNotExist:
             return Response({'error': 'Task not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -1415,4 +1575,89 @@ class AdminTrainerPasswordResetView(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Trainer.DoesNotExist:
             return Response({'error': 'Trainer not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class AdminLeaveRequestListView(APIView):
+    """
+    GET /api/admin/leaves/?status=pending|approved|rejected
+    Lists all trainer leave requests with description/reason for Admin review.
+    """
+    permission_classes = [IsInstituteAdmin]
+
+    def get(self, request):
+        qs = LeaveRequest.objects.select_related('trainer', 'trainer__course', 'reviewed_by').order_by('-applied_at')
+        status_param = request.query_params.get('status')
+        if status_param and status_param != 'all':
+            qs = qs.filter(status=status_param)
+
+        data = [
+            {
+                'id': lr.id,
+                'trainer_id': lr.trainer_id,
+                'trainer_name': lr.trainer.name if lr.trainer else 'Trainer',
+                'trainer_course': lr.trainer.course.name if lr.trainer and lr.trainer.course else 'General',
+                'leave_type': lr.leave_type,
+                'leave_type_display': lr.get_leave_type_display(),
+                'from_date': str(lr.from_date),
+                'to_date': str(lr.to_date),
+                'reason': lr.reason,
+                'status': lr.status,
+                'review_note': lr.review_note or '',
+                'applied_at': lr.applied_at.strftime('%Y-%m-%d') if lr.applied_at else '',
+            }
+            for lr in qs
+        ]
+        return Response(data)
+
+
+class AdminLeaveRequestReviewView(APIView):
+    """
+    POST /api/admin/leaves/<pk>/review/
+    Body: {"action": "approve" | "reject", "review_note": "..."}
+    Allows Institute Admin to accept or reject a trainer's leave request.
+    """
+    permission_classes = [IsInstituteAdmin]
+
+    def post(self, request, pk):
+        leave = LeaveRequest.objects.select_related('trainer__user').filter(pk=pk).first()
+        if not leave:
+            return Response({'error': 'Leave request not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        action = (request.data.get('action') or request.data.get('status') or '').lower()
+        review_note = (request.data.get('review_note') or '').strip()
+
+        if action in ['approve', 'approved', 'accept']:
+            leave.status = LeaveStatus.APPROVED
+            verb = 'approved'
+        elif action in ['reject', 'rejected', 'decline']:
+            leave.status = LeaveStatus.REJECTED
+            verb = 'rejected'
+        elif action in ['pending', 'reopen']:
+            leave.status = LeaveStatus.PENDING
+            verb = 'set to pending'
+        else:
+            return Response({'error': 'Invalid action. Use approve, reject, or pending.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        leave.review_note = review_note
+        leave.reviewed_by = request.user
+        leave.reviewed_at = timezone.now()
+        leave.save(update_fields=['status', 'review_note', 'reviewed_by', 'reviewed_at'])
+
+        if leave.trainer and leave.trainer.user:
+            from notifications.utils import notify_user
+            notify_user(
+                leave.trainer.user,
+                title=f"Leave Request {verb.capitalize()}",
+                message=f"Your {leave.get_leave_type_display()} request ({leave.from_date} to {leave.to_date}) has been {verb}." + (f" Note: {review_note}" if review_note else ''),
+                category='leave',
+                link='/mentor-dashboard',
+            )
+
+        return Response({
+            'success': True,
+            'id': leave.id,
+            'status': leave.status,
+            'review_note': leave.review_note,
+            'message': f"Leave request {verb} successfully.",
+        })
 

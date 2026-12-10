@@ -47,6 +47,10 @@ urlpatterns = [
     path('tasks/<int:pk>/', views.AdminTaskDetailView.as_view(), name='admin_task_detail'),
     path('tasks/<int:pk>/status/', views.AdminTaskStatusView.as_view(), name='admin_task_status'),
 
+    # Trainer Leave Requests
+    path('leaves/', views.AdminLeaveRequestListView.as_view(), name='admin_leaves_list'),
+    path('leaves/<int:pk>/review/', views.AdminLeaveRequestReviewView.as_view(), name='admin_leave_review'),
+
     # Password Management Operations
     path('change-password/', views.ChangePasswordView.as_view(), name='admin_change_password'),
     path('users/<int:pk>/password/', views.AdminUserPasswordResetView.as_view(), name='admin_user_password_reset'),

@@ -18,4 +18,6 @@ urlpatterns = [
 
     # Unified Calendar Feed (Admin & Trainer)
     path('calendar/', views.CalendarEventsAPIView.as_view(), name='api_calendar'),
+    path('calendar/special-days/', views.CalendarSpecialDayAPIView.as_view(), name='api_calendar_special_days'),
+    path('calendar/special-days/<int:pk>/', views.CalendarSpecialDayAPIView.as_view(), name='api_calendar_special_day_detail'),
 ]

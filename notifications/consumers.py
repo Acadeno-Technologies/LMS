@@ -24,7 +24,10 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept()
 
-        unread_count = await self._get_unread_count(user.id)
+        try:
+            unread_count = await self._get_unread_count(user.id)
+        except Exception:
+            unread_count = 0
         await self.send(text_data=json.dumps({
             'type': 'connection_established',
             'unread_count': unread_count,
@@ -32,7 +35,10 @@ class NotificationConsumer(AsyncWebsocketConsumer):
 
     async def disconnect(self, close_code):
         if hasattr(self, 'group_name') and self.channel_layer:
-            await self.channel_layer.group_discard(self.group_name, self.channel_name)
+            try:
+                await self.channel_layer.group_discard(self.group_name, self.channel_name)
+            except Exception:
+                pass
 
     async def receive(self, text_data=None, bytes_data=None):
         if not text_data:
@@ -62,11 +68,15 @@ class NotificationConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def _get_unread_count(self, user_id):
+        from django.db import close_old_connections
         from .models import Notification
+        close_old_connections()
         return Notification.objects.filter(recipient_id=user_id, is_read=False).count()
 
     @database_sync_to_async
     def _mark_read(self, user_id, notif_id):
+        from django.db import close_old_connections
         from .models import Notification
+        close_old_connections()
         Notification.objects.filter(id=notif_id, recipient_id=user_id).update(is_read=True)
         return Notification.objects.filter(recipient_id=user_id, is_read=False).count()

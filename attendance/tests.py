@@ -125,3 +125,109 @@ class AttendanceAPITests(TestCase):
         res_del = self.client.delete(f'/api/attendance/{att.id}/')
         self.assertEqual(res_del.status_code, status.HTTP_200_OK)
         self.assertFalse(Attendance.objects.filter(id=att.id).exists())
+
+
+class AttendanceReminderTaskTests(TestCase):
+    def setUp(self):
+        self.course = Course.objects.create(name='Python Full Stack')
+        self.duration = CourseDuration.objects.create(course=self.course, months=6)
+        self.trainer_user = User.objects.create_user(
+            username='rem_trainer',
+            email='rem_trainer@test.com',
+            password='password123',
+            role='TRAINER',
+        )
+        self.trainer = Trainer.objects.create(
+            user=self.trainer_user,
+            name='Reminder Trainer',
+            course=self.course,
+        )
+        self.batch = Batch.objects.create(
+            name='PFS-MORNING-B1',
+            course=self.course,
+            trainer=self.trainer,
+            start_date=timezone.localdate(),
+        )
+        self.stu_user = User.objects.create_user(
+            username='rem_stu',
+            email='rem_stu@test.com',
+            password='password123',
+            role='STUDENT',
+        )
+        self.stu = Student.objects.create(
+            user=self.stu_user,
+            name='Reminder Student',
+            course=self.course,
+        )
+        Enrollment.objects.create(
+            student=self.stu,
+            batch=self.batch,
+            course=self.course,
+            course_duration=self.duration,
+        )
+        self.today = timezone.localdate()
+
+    def test_sends_reminder_when_attendance_unmarked_and_deduplicates(self):
+        from attendance.tasks import send_missing_attendance_reminders
+        from notifications.models import Notification
+
+        res1 = send_missing_attendance_reminders()
+        self.assertEqual(res1['notified'], 1)
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.trainer_user, title='Attendance Reminder').count(),
+            1,
+        )
+
+        # Running again on the same day should not create a duplicate notification
+        res2 = send_missing_attendance_reminders()
+        self.assertEqual(res2['notified'], 0)
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.trainer_user, title='Attendance Reminder').count(),
+            1,
+        )
+
+    def test_skips_reminder_when_attendance_already_marked(self):
+        from attendance.tasks import send_missing_attendance_reminders
+        from notifications.models import Notification
+
+        Attendance.objects.create(
+            student=self.stu,
+            attendance_date=self.today,
+            status='present',
+            marked_by=self.trainer,
+        )
+        res = send_missing_attendance_reminders()
+        self.assertEqual(res['notified'], 0)
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.trainer_user, title='Attendance Reminder').count(),
+            0,
+        )
+
+    def test_skips_reminder_on_holiday_or_approved_leave(self):
+        from accounts.models import LeaveRequest, SpecialDay
+        from attendance.tasks import send_missing_attendance_reminders
+        from notifications.models import Notification
+
+        leave = LeaveRequest.objects.create(
+            trainer=self.trainer,
+            leave_type='casual',
+            from_date=self.today,
+            to_date=self.today,
+            reason='Personal work',
+            status='approved',
+        )
+        res_leave = send_missing_attendance_reminders()
+        self.assertEqual(res_leave['notified'], 0)
+        leave.delete()
+
+        SpecialDay.objects.create(
+            date=self.today,
+            title='Christmas Day',
+            category='holiday',
+        )
+        res_holiday = send_missing_attendance_reminders()
+        self.assertEqual(res_holiday['skipped'], 'holiday')
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.trainer_user, title='Attendance Reminder').count(),
+            0,
+        )

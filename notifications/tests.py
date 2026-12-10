@@ -94,3 +94,65 @@ class NotificationSecurityAndWSTests(TransactionTestCase):
         self.assertEqual(push_msg['unread_count'], 1)
 
         await comm.disconnect()
+
+    async def test_end_to_end_student_and_task_triggers_push_to_websocket(self):
+        from accounts.models import Trainer, Course
+
+        course = await sync_to_async(Course.objects.create)(name='Python Full Stack')
+        trainer_profile = await sync_to_async(Trainer.objects.create)(
+            user=self.trainer,
+            name='Trainer Live',
+            course=course,
+        )
+
+        # 1. Admin connects via WebSocket
+        admin_token = str(AccessToken.for_user(self.admin))
+        admin_comm = WebsocketCommunicator(application, f'/ws/notifications/?token={admin_token}')
+        connected, _ = await admin_comm.connect()
+        self.assertTrue(connected)
+        await admin_comm.receive_json_from()  # connection_established
+
+        # 2. Trainer creates a student (pending verification) via REST API
+        def trainer_create_student():
+            c = APIClient()
+            c.force_authenticate(user=self.trainer)
+            return c.post('/api/students/', {
+                'name': 'Live Test Student',
+                'username': 'live_test_stu',
+                'email': 'live@test.com',
+            }, format='json')
+
+        res_stu = await sync_to_async(trainer_create_student)()
+        self.assertEqual(res_stu.status_code, status.HTTP_201_CREATED)
+
+        # Admin WebSocket receives notification immediately
+        admin_push = await admin_comm.receive_json_from()
+        self.assertEqual(admin_push['type'], 'notification')
+        self.assertEqual(admin_push['notification']['category'], 'student_verification')
+        self.assertIn('Live Test Student', admin_push['notification']['message'])
+        await admin_comm.disconnect()
+
+        # 3. Trainer connects via WebSocket and Admin assigns a task
+        trainer_token = str(AccessToken.for_user(self.trainer))
+        trainer_comm = WebsocketCommunicator(application, f'/ws/notifications/?token={trainer_token}')
+        t_conn, _ = await trainer_comm.connect()
+        self.assertTrue(t_conn)
+        await trainer_comm.receive_json_from()  # connection_established
+
+        def admin_assign_task():
+            c = APIClient()
+            c.force_authenticate(user=self.admin)
+            return c.post('/api/admin/tasks/', {
+                'trainer': trainer_profile.id,
+                'title': 'Live Assigned Task',
+                'deadline': '2026-12-20',
+            }, format='json')
+
+        res_task = await sync_to_async(admin_assign_task)()
+        self.assertEqual(res_task.status_code, status.HTTP_201_CREATED)
+
+        trainer_push = await trainer_comm.receive_json_from()
+        self.assertEqual(trainer_push['type'], 'notification')
+        self.assertEqual(trainer_push['notification']['category'], 'task')
+        self.assertIn('Live Assigned Task', trainer_push['notification']['message'])
+        await trainer_comm.disconnect()

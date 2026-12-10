@@ -23,6 +23,7 @@ from .models import (
     SessionTopic,
     Assignment,
     AssignmentSubmission,
+    SpecialDay,
     Complaint,
     ComplaintCategory,
     LeaveRequest,
@@ -121,30 +122,57 @@ class MentorDashboardAPIView(APIView):
             if not trainer and not is_admin:
                 return Response({'error': 'Trainer profile not found for this user.'}, status=status.HTTP_404_NOT_FOUND)
 
-        # 1. Batches
+        # 1. Batches (bulk-annotated to avoid per-batch N+1 queries)
         if is_admin:
             trainer_id = request.query_params.get('trainer_id')
             if trainer_id:
-                batches = Batch.objects.filter(trainer_id=trainer_id).select_related('course', 'trainer')
+                batches_qs = Batch.objects.filter(trainer_id=trainer_id)
             else:
-                batches = Batch.objects.all().select_related('course', 'trainer')
+                batches_qs = Batch.objects.all()
         else:
-            batches = Batch.objects.filter(
-                models.Q(trainer=trainer) | models.Q(course=trainer.course)
-            ).distinct().select_related('course', 'trainer') if trainer else Batch.objects.all().select_related('course', 'trainer')
+            batches_qs = (
+                Batch.objects.filter(models.Q(trainer=trainer) | models.Q(course=trainer.course)).distinct()
+                if trainer
+                else Batch.objects.all()
+            )
+        batches = list(
+            batches_qs.select_related('course', 'trainer').annotate(
+                enrolled_count=models.Count('enrollments', distinct=True)
+            )
+        )
+        course_ids = {b.course_id for b in batches if b.course_id}
+        batch_ids = [b.id for b in batches]
+
+        module_count_map = dict(
+            Module.objects.filter(course_duration__course_id__in=course_ids)
+            .values('course_duration__course_id')
+            .annotate(c=models.Count('id'))
+            .values_list('course_duration__course_id', 'c')
+        ) if course_ids else {}
+
+        done_module_map = dict(
+            ModuleProgress.objects.filter(enrollment__batch_id__in=batch_ids, is_done=True)
+            .values('enrollment__batch_id')
+            .annotate(c=models.Count('module_id', distinct=True))
+            .values_list('enrollment__batch_id', 'c')
+        ) if batch_ids else {}
+
+        course_student_count_map = dict(
+            Student.objects.filter(course_id__in=course_ids)
+            .values('course_id')
+            .annotate(c=models.Count('id'))
+            .values_list('course_id', 'c')
+        ) if course_ids else {}
 
         batches_data = []
         for b in batches:
-            total_m = Module.objects.filter(course_duration__course=b.course).count() if b.course else 0
-            done_m = ModuleProgress.objects.filter(
-                enrollment__batch=b,
-                is_done=True
-            ).values('module_id').distinct().count() if b.course else 0
+            total_m = module_count_map.get(b.course_id, 0) if b.course_id else 0
+            done_m = done_module_map.get(b.id, 0) if b.course_id else 0
             prog = round((done_m / total_m) * 100) if total_m > 0 else 65
 
-            st_count = b.enrollments.count()
-            if st_count == 0 and b.course:
-                st_count = Student.objects.filter(course=b.course).count()
+            st_count = b.enrolled_count
+            if st_count == 0 and b.course_id:
+                st_count = course_student_count_map.get(b.course_id, 0)
 
             batches_data.append({
                 'id': b.id,
@@ -159,17 +187,21 @@ class MentorDashboardAPIView(APIView):
                 'progress': prog,
             })
 
-        # 2. Students Handled
+        # 2. Students Handled (only enrolled/verified students, excluding pending_verification & blacklisted)
+        base_students_qs = (
+            Student.objects.exclude(status__in=['pending_verification', 'blacklisted'])
+            .select_related('user', 'course', 'trainer')
+            .prefetch_related('enrollments__batch')
+        )
         if is_admin and not request.query_params.get('trainer_id'):
-            students = Student.objects.all().select_related('course').order_by('name')
+            students = list(base_students_qs.order_by('name'))
         else:
-            students = Student.objects.filter(
-                models.Q(enrollments__batch__in=batches) |
-                (models.Q(course=trainer.course) if trainer and trainer.course else models.Q()) |
-                (models.Q(course__course_trainers__trainer=trainer) if trainer else models.Q())
-            ).distinct().order_by('name')
-            if not students.exists():
-                students = Student.objects.all().select_related('course').order_by('name')
+            students = list(
+                base_students_qs.filter(
+                    models.Q(trainer=trainer) |
+                    models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
+                ).distinct().order_by('name')
+            )
 
         # 3. Today's Class Session
         session = ClassSession.objects.filter(trainer=trainer, session_date=today).first()
@@ -193,6 +225,7 @@ class MentorDashboardAPIView(APIView):
                 'student_id': t.student_id,
                 'student_name': t.student.name if t.student else 'All Students',
                 'student_reg_no': getattr(t.student, 'reg_no', f"STU-{t.student.id:04d}") if t.student else '',
+                'student_topics': t.student_topics or [],
                 'description': t.description,
                 'desc': t.desc,
                 'deadline': str(t.deadline) if t.deadline else str(today),
@@ -207,33 +240,40 @@ class MentorDashboardAPIView(APIView):
         ]
         open_tasks = [t for t in tasks if t.status != 'completed']
 
-        # 5. Today's Attendance Overview
-        today_att = Attendance.objects.filter(attendance_date=today, student__in=students)
-        present_count = today_att.filter(status__in=['present', 'late', 'P', 'L']).count()
-        absent_count = today_att.filter(status__in=['absent', 'A']).count()
-        total_att = today_att.count()
+        # 5. Today's Attendance Overview (evaluated once in memory)
+        student_ids = [s.id for s in students]
+        today_att = list(Attendance.objects.filter(attendance_date=today, student_id__in=student_ids)) if student_ids else []
+        present_count = sum(1 for a in today_att if a.status in ['present', 'late', 'P', 'L'])
+        absent_count = sum(1 for a in today_att if a.status in ['absent', 'A'])
+        total_att = len(today_att)
         att_rate = round((present_count / total_att) * 100) if total_att > 0 else 0
 
         # Student Roster
         att_map = {a.student_id: a.status for a in today_att}
-        students_data = [
-            {
+        students_data = []
+        for s in students:
+            enrs = list(s.enrollments.all())
+            batch_name = enrs[0].batch.name if enrs and enrs[0].batch else 'Batch B1'
+            students_data.append({
                 'id': s.id,
                 'name': s.name,
-                'email': s.email or s.user.email,
+                'email': s.email or (s.user.email if s.user else ''),
                 'phone': s.phone or 'Not provided',
                 'track': s.track or (s.course.name if s.course else 'General'),
                 'course_name': s.course.name if s.course else 'General',
-                'batch': s.enrollments.first().batch.name if s.enrollments.exists() and s.enrollments.first().batch else 'Batch B1',
+                'batch': batch_name,
                 'placement_status': s.get_placement_status_display(),
                 'status': s.get_status_display(),
                 'attendance_today': att_map.get(s.id, 'unmarked'),
-            }
-            for s in students
-        ]
+            })
 
         # 6. Assignments
-        assignments = Assignment.objects.filter(trainer=trainer).order_by('-assigned_on', 'id')
+        assignments = (
+            Assignment.objects.filter(trainer=trainer)
+            .select_related('batch')
+            .annotate(submissions_count=models.Count('submissions'))
+            .order_by('-assigned_on', 'id')
+        )
         assignments_data = [
             {
                 'id': a.id,
@@ -243,7 +283,7 @@ class MentorDashboardAPIView(APIView):
                 'assigned_on': str(a.assigned_on) if a.assigned_on else '',
                 'due_date': str(a.due_date) if a.due_date else 'No due date',
                 'max_score': a.max_score,
-                'submissions_count': a.submissions.count(),
+                'submissions_count': a.submissions_count,
             }
             for a in assignments
         ]
@@ -385,12 +425,11 @@ class TrainerAttendanceMarkAPIView(APIView):
             target_date = timezone.localdate()
 
         if is_admin:
-            students = Student.objects.select_related('course').all().order_by('name')
+            students = Student.objects.exclude(status__in=['pending_verification', 'blacklisted']).select_related('course').all().order_by('name')
         else:
-            students = Student.objects.filter(
-                models.Q(enrollments__batch__trainer=trainer) |
-                models.Q(course=trainer.course) |
-                models.Q(course__course_trainers__trainer=trainer)
+            students = Student.objects.exclude(status__in=['pending_verification', 'blacklisted']).filter(
+                models.Q(trainer=trainer) |
+                models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
             ).distinct().order_by('name')
 
         att_records = {
@@ -399,6 +438,8 @@ class TrainerAttendanceMarkAPIView(APIView):
                 'note': att.note,
                 'id': att.id,
                 'marked_by': att.marked_by.name if att.marked_by else '',
+                'marked_time': timezone.localtime(att.marked_at).strftime('%I:%M %p') if att.marked_at else '',
+                'marked_at': att.marked_at.isoformat() if att.marked_at else '',
             }
             for att in Attendance.objects.filter(attendance_date=target_date, student__in=students).select_related('marked_by')
         }
@@ -414,6 +455,8 @@ class TrainerAttendanceMarkAPIView(APIView):
                 'status': att_records.get(s.id, {}).get('status', None),
                 'note': att_records.get(s.id, {}).get('note', ''),
                 'marked_by': att_records.get(s.id, {}).get('marked_by', ''),
+                'marked_time': att_records.get(s.id, {}).get('marked_time', ''),
+                'marked_at': att_records.get(s.id, {}).get('marked_at', ''),
                 'attendance_id': att_records.get(s.id, {}).get('id', None),
             }
             for s in students
@@ -518,6 +561,7 @@ class TrainerTaskCreateListAPIView(APIView):
                 'student_id': t.student_id,
                 'student_name': t.student.name if t.student else 'All Students',
                 'student_reg_no': getattr(t.student, 'reg_no', f"STU-{t.student.id:04d}") if t.student else '',
+                'student_topics': t.student_topics or [],
                 'description': t.description,
                 'deadline': str(t.deadline) if t.deadline else '',
                 'status': t.status,
@@ -535,20 +579,8 @@ class TrainerTaskCreateListAPIView(APIView):
         trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
         if not trainer:
             return Response({'error': 'Trainer profile not found.'}, status=status.HTTP_404_NOT_FOUND)
-        
-        title = request.data.get('title', '').strip()
-        if not title:
-            return Response({'error': 'Task title is required.'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        topic = request.data.get('topic', '').strip()
-        student_id = request.data.get('student_id')
-        student = None
-        if student_id:
-            try:
-                student = Student.objects.filter(id=student_id).first()
-            except Exception:
-                student = None
 
+        base_title = request.data.get('title', '').strip()
         description = request.data.get('description', '') or request.data.get('desc', '')
         deadline = request.data.get('deadline') or str(timezone.localdate())
         task_status = request.data.get('status', TaskStatus.PENDING)
@@ -564,6 +596,102 @@ class TrainerTaskCreateListAPIView(APIView):
             task_status = TaskStatus.PENDING
 
         remarks = request.data.get('remarks', '').strip()
+        items = request.data.get('items')
+
+        # Multi-student + topic checklist inside ONE single Day Task
+        if isinstance(items, list) and len(items) > 0:
+            student_topics = []
+            for idx, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    continue
+                item_topic = (item.get('topic') or '').strip()
+                sid = item.get('student_id')
+                stu = None
+                if sid:
+                    try:
+                        stu = Student.objects.filter(id=sid).first()
+                    except Exception:
+                        stu = None
+                if not item_topic and not stu:
+                    continue
+                student_topics.append({
+                    'id': idx,
+                    'student_id': stu.id if stu else None,
+                    'student_name': stu.name if stu else 'All Students',
+                    'student_reg_no': getattr(stu, 'reg_no', f"STU-{stu.id:04d}") if stu else '',
+                    'topic': item_topic or base_title or 'Daily Topic',
+                    'completed': (task_status == TaskStatus.COMPLETED),
+                })
+
+            if not student_topics and not base_title:
+                return Response({'error': 'At least one student topic or task title is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            unique_topics = list(dict.fromkeys([st['topic'] for st in student_topics if st.get('topic')]))
+            summary_topic = ', '.join(unique_topics)[:200]
+            final_title = base_title or (
+                f"Day Task ({len(student_topics)} student{'s' if len(student_topics) != 1 else ''})"
+                if student_topics else 'Day Task'
+            )
+            single_stu = None
+            if len(student_topics) == 1 and student_topics[0].get('student_id'):
+                single_stu = Student.objects.filter(id=student_topics[0]['student_id']).first()
+
+            task = TrainerTask.objects.create(
+                trainer=trainer,
+                title=final_title,
+                topic=summary_topic,
+                student=single_stu,
+                student_topics=student_topics,
+                description=description,
+                deadline=deadline,
+                status=task_status,
+                assigned_by=request.user,
+                remarks=remarks,
+                created_on=timezone.localdate(),
+                completed_on=timezone.localdate() if task_status == TaskStatus.COMPLETED else None,
+            )
+
+            from notifications.utils import notify_admins
+            notify_admins(
+                title='New Trainer Day Task Logged',
+                message=f"{trainer.name} added day task '{task.title}' covering {len(student_topics)} student(s) (Due {task.deadline}).",
+                category='task',
+                link='/daily-tasks',
+                exclude_user_id=request.user.id,
+            )
+
+            return Response({
+                'success': True,
+                'id': task.id,
+                'title': task.title,
+                'topic': task.topic,
+                'student_id': task.student_id,
+                'student_name': task.student.name if task.student else 'All Students',
+                'student_reg_no': getattr(task.student, 'reg_no', f"STU-{task.student.id:04d}") if task.student else '',
+                'student_topics': task.student_topics or [],
+                'description': task.description,
+                'deadline': str(task.deadline),
+                'status': task.status,
+                'remarks': task.remarks,
+                'created_on': str(task.created_on),
+                'completed_on': str(task.completed_on) if task.completed_on else None,
+                'is_self_planned': True,
+                'assigned_by': 'You (Self-planned)',
+                'message': 'Expected day task added and synced with Admin.',
+            }, status=status.HTTP_201_CREATED)
+
+        title = base_title
+        if not title:
+            return Response({'error': 'Task title is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        topic = request.data.get('topic', '').strip()
+        student_id = request.data.get('student_id')
+        student = None
+        if student_id:
+            try:
+                student = Student.objects.filter(id=student_id).first()
+            except Exception:
+                student = None
 
         task = TrainerTask.objects.create(
             trainer=trainer,
@@ -620,10 +748,32 @@ class TrainerTaskStatusAPIView(APIView):
         trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
         try:
             task = TrainerTask.objects.get(pk=pk, trainer=trainer)
+            item_id = request.data.get('item_id')
             new_status = request.data.get('status')
             remarks = request.data.get('remarks')
 
-            if new_status:
+            if item_id is not None and isinstance(task.student_topics, list) and len(task.student_topics) > 0:
+                updated_topics = []
+                for entry in task.student_topics:
+                    e = dict(entry)
+                    if str(e.get('id')) == str(item_id):
+                        if 'completed' in request.data:
+                            e['completed'] = bool(request.data.get('completed'))
+                        else:
+                            e['completed'] = not bool(e.get('completed'))
+                    updated_topics.append(e)
+                task.student_topics = updated_topics
+                done_cnt = sum(1 for e in updated_topics if e.get('completed'))
+                if done_cnt == len(updated_topics):
+                    task.status = 'completed'
+                    task.completed_on = timezone.localdate()
+                elif done_cnt > 0:
+                    task.status = 'in_progress'
+                    task.completed_on = None
+                else:
+                    task.status = 'pending'
+                    task.completed_on = None
+            elif new_status:
                 if new_status in ['todo']:
                     new_status = 'pending'
                 elif new_status in ['progress']:
@@ -637,6 +787,12 @@ class TrainerTaskStatusAPIView(APIView):
                 else:
                     task.completed_on = None
 
+                if isinstance(task.student_topics, list) and len(task.student_topics) > 0:
+                    task.student_topics = [
+                        {**dict(e), 'completed': (new_status == 'completed')}
+                        for e in task.student_topics
+                    ]
+
             if remarks is not None:
                 task.remarks = remarks
 
@@ -645,12 +801,96 @@ class TrainerTaskStatusAPIView(APIView):
                 'success': True,
                 'id': task.id,
                 'status': task.status,
+                'student_topics': task.student_topics or [],
                 'remarks': task.remarks,
                 'completed_on': str(task.completed_on) if task.completed_on else None,
                 'message': 'Task status updated and synchronized with Admin.',
             })
         except TrainerTask.DoesNotExist:
             return Response({'error': 'Task not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    def patch(self, request, pk):
+        trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
+        try:
+            task = TrainerTask.objects.get(pk=pk, trainer=trainer)
+        except TrainerTask.DoesNotExist:
+            return Response({'error': 'Task not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        base_title = (request.data.get('title') or '').strip()
+        if 'deadline' in request.data and request.data.get('deadline'):
+            task.deadline = request.data.get('deadline')
+        if 'description' in request.data:
+            task.description = request.data.get('description') or ''
+        if 'remarks' in request.data:
+            task.remarks = (request.data.get('remarks') or '').strip()
+
+        new_status = request.data.get('status')
+        if new_status in ['todo']:
+            new_status = 'pending'
+        elif new_status in ['progress']:
+            new_status = 'in_progress'
+        elif new_status in ['done']:
+            new_status = 'completed'
+
+        items = request.data.get('items')
+        if isinstance(items, list) and len(items) > 0:
+            existing_done = {
+                str(e.get('id')): bool(e.get('completed'))
+                for e in (task.student_topics or [])
+                if isinstance(e, dict)
+            }
+            student_topics = []
+            for idx, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    continue
+                item_topic = (item.get('topic') or '').strip()
+                sid = item.get('student_id')
+                stu = Student.objects.filter(id=sid).first() if sid else None
+                if not item_topic and not stu:
+                    continue
+                item_id = item.get('id') or idx
+                is_item_done = bool(item.get('completed')) if 'completed' in item else existing_done.get(str(item_id), False)
+                student_topics.append({
+                    'id': item_id,
+                    'student_id': stu.id if stu else None,
+                    'student_name': stu.name if stu else 'All Students',
+                    'student_reg_no': getattr(stu, 'reg_no', f"STU-{stu.id:04d}") if stu else '',
+                    'topic': item_topic or base_title or 'Daily Topic',
+                    'completed': is_item_done,
+                })
+
+            task.student_topics = student_topics
+            unique_topics = list(dict.fromkeys([st['topic'] for st in student_topics if st.get('topic')]))
+            task.topic = ', '.join(unique_topics)[:200]
+            task.title = base_title or (
+                f"Day Task ({len(student_topics)} student{'s' if len(student_topics) != 1 else ''})"
+                if student_topics else task.title
+            )
+            task.student = Student.objects.filter(id=student_topics[0]['student_id']).first() if len(student_topics) == 1 and student_topics[0].get('student_id') else None
+        elif base_title:
+            task.title = base_title
+
+        if new_status in [c[0] for c in TaskStatus.choices]:
+            task.status = new_status
+            task.completed_on = timezone.localdate() if new_status == 'completed' else None
+
+        task.save()
+        return Response({
+            'success': True,
+            'id': task.id,
+            'title': task.title,
+            'topic': task.topic,
+            'student_topics': task.student_topics or [],
+            'status': task.status,
+            'deadline': str(task.deadline),
+            'description': task.description,
+            'remarks': task.remarks,
+            'completed_on': str(task.completed_on) if task.completed_on else None,
+            'message': 'Day task updated and synchronized with Admin.',
+        })
+
+    def put(self, request, pk):
+        return self.patch(request, pk)
 
     def delete(self, request, pk):
         trainer = getattr(request.user, 'trainer_profile', None) or getattr(request.user, 'mentor_profile', None)
@@ -680,15 +920,35 @@ class TrainerLeaveRequestAPIView(APIView):
         to_d = request.data.get('to_date')
         reason = request.data.get('reason', '')
 
-        if not from_d or not to_d or not reason:
+        if not from_d or not to_d or not str(reason).strip():
             return Response({'error': 'from_date, to_date, and reason are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            from_date_obj = datetime.date.fromisoformat(str(from_d))
+            to_date_obj = datetime.date.fromisoformat(str(to_d))
+        except ValueError:
+            return Response({'error': 'Invalid date format. Use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if to_date_obj < from_date_obj:
+            return Response({'error': 'to_date cannot be earlier than from_date.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if LeaveRequest.objects.filter(
+            trainer=trainer,
+            status__in=['pending', 'approved'],
+            from_date__lte=to_date_obj,
+            to_date__gte=from_date_obj,
+        ).exists():
+            return Response(
+                {'error': 'You already have a pending or approved leave request for these dates.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         leave = LeaveRequest.objects.create(
             trainer=trainer,
             leave_type=l_type,
-            from_date=from_d,
-            to_date=to_d,
-            reason=reason,
+            from_date=from_date_obj,
+            to_date=to_date_obj,
+            reason=str(reason).strip(),
             status='pending',
         )
 
@@ -842,7 +1102,7 @@ class TrainerCurrentOrListView(APIView):
     or allows filtering by ?id=<id>, ?trainer_id=<id>, ?username=<username>.
     If unauthenticated and no query param, returns all trainers.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         user = request.user
@@ -867,26 +1127,53 @@ class TrainerCurrentOrListView(APIView):
             serializer = TrainerSerializer(trainer)
             return Response(serializer.data)
 
-        trainers = Trainer.objects.select_related('user', 'department', 'course').all()
+        trainers = (
+            Trainer.objects.select_related('user', 'department', 'course')
+            .annotate(
+                annotated_students_count=models.Count('students', distinct=True),
+                annotated_open_tasks_count=models.Count(
+                    'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+                ),
+            )
+            .all()
+        )
         serializer = TrainerSerializer(trainers, many=True)
         return Response(serializer.data)
 
 
 class TrainerListAPIView(generics.ListCreateAPIView):
-    queryset = Trainer.objects.select_related('user', 'department', 'course').all()
+    queryset = (
+        Trainer.objects.select_related('user', 'department', 'course')
+        .annotate(
+            annotated_students_count=models.Count('students', distinct=True),
+            annotated_open_tasks_count=models.Count(
+                'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+            ),
+        )
+        .all()
+    )
     serializer_class = TrainerSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
 
 class TrainerDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Trainer.objects.select_related('user', 'department', 'course').all()
+    queryset = (
+        Trainer.objects.select_related('user', 'department', 'course')
+        .annotate(
+            annotated_students_count=models.Count('students', distinct=True),
+            annotated_open_tasks_count=models.Count(
+                'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+            ),
+        )
+        .all()
+    )
     serializer_class = TrainerSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
 
 class StudentListAPIView(generics.ListCreateAPIView):
     serializer_class = StudentSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         queryset = Student.objects.select_related('user', 'course').prefetch_related('enrollments__batch__trainer').all().order_by('id')
@@ -912,9 +1199,8 @@ class StudentListAPIView(generics.ListCreateAPIView):
 
         if trainer:
             queryset = queryset.filter(
-                models.Q(enrollments__batch__trainer=trainer) |
-                models.Q(course=trainer.course) |
-                models.Q(course__course_trainers__trainer=trainer)
+                models.Q(trainer=trainer) |
+                models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
             ).distinct()
         elif user and user.is_authenticated and not (user.is_staff or user.is_superuser or user.role in ['admin', 'ADMIN']):
             if hasattr(user, 'student_profile'):
@@ -946,7 +1232,7 @@ class StudentListAPIView(generics.ListCreateAPIView):
 
 class StudentDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = StudentSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         queryset = Student.objects.select_related('user', 'course').prefetch_related('enrollments__batch__trainer').all()
@@ -960,9 +1246,8 @@ class StudentDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
 
         if trainer and not (user.is_staff or user.is_superuser or user.role in ['admin', 'ADMIN']):
             queryset = queryset.filter(
-                models.Q(enrollments__batch__trainer=trainer) |
-                models.Q(course=trainer.course) |
-                models.Q(course__course_trainers__trainer=trainer)
+                models.Q(trainer=trainer) |
+                models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
             ).distinct()
 
         return queryset
@@ -1020,6 +1305,21 @@ class CalendarEventsAPIView(APIView):
                 trainer = Trainer.objects.filter(id=param_trainer).first()
 
         events = []
+
+        # 0. Admin Special Days / Holidays / Festivals (visible to all)
+        special_qs = SpecialDay.objects.filter(date__gte=start_date, date__lte=end_date)
+        for sd in special_qs:
+            events.append({
+                'id': f'special-{sd.id}',
+                'special_day_id': sd.id,
+                'type': 'special',
+                'date': str(sd.date),
+                'title': sd.title,
+                'subtitle': f"{sd.get_category_display()}{' · ' + sd.description if sd.description else ''}",
+                'status': sd.category,
+                'color': '#db2777',
+                'bg': '#fce7f3',
+            })
 
         # 1. Class Sessions
         sessions_qs = ClassSession.objects.select_related('batch', 'trainer').filter(
@@ -1113,6 +1413,12 @@ class CalendarEventsAPIView(APIView):
         for lr in leaves_qs:
             cur = max(lr.from_date, start_date)
             last = min(lr.to_date, end_date)
+            if lr.status == 'approved':
+                l_color, l_bg = '#16a34a', '#dcfce7'
+            elif lr.status == 'pending':
+                l_color, l_bg = '#d97706', '#fffbeb'
+            else:
+                l_color, l_bg = '#dc2626', '#fee2e2'
             while cur <= last:
                 events.append({
                     'id': f'leave-{lr.id}-{cur}',
@@ -1122,8 +1428,8 @@ class CalendarEventsAPIView(APIView):
                     'subtitle': lr.reason[:80] if lr.reason else lr.status,
                     'status': lr.status,
                     'trainer_name': lr.trainer.name,
-                    'color': '#dc2626',
-                    'bg': '#fee2e2',
+                    'color': l_color,
+                    'bg': l_bg,
                 })
                 cur += datetime.timedelta(days=1)
 
@@ -1133,6 +1439,85 @@ class CalendarEventsAPIView(APIView):
             'count': len(events),
             'events': events,
         })
+
+
+class CalendarSpecialDayAPIView(APIView):
+    """
+    POST   /api/calendar/special-days/       - Admin assigns a Special Day / Holiday (e.g. Christmas Day)
+    DELETE /api/calendar/special-days/<pk>/  - Admin removes a Special Day
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        is_admin = user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        if not is_admin:
+            return Response(
+                {'error': 'Only institute administrators can assign special days.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        title = (request.data.get('title') or '').strip()
+        date_str = (request.data.get('date') or '').strip()
+        category = (request.data.get('category') or 'holiday').strip().lower()
+        description = (request.data.get('description') or '').strip()
+
+        if not title or not date_str:
+            return Response({'error': 'Title and date are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        valid_cats = [c[0] for c in SpecialDay.CATEGORY_CHOICES]
+        if category not in valid_cats:
+            category = 'holiday'
+
+        try:
+            parsed_date = datetime.date.fromisoformat(date_str)
+        except ValueError:
+            return Response({'error': 'Invalid date format (use YYYY-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        sd = SpecialDay.objects.create(
+            date=parsed_date,
+            title=title,
+            category=category,
+            description=description,
+            created_by=user,
+        )
+
+        from notifications.utils import notify_user
+        for tr in Trainer.objects.select_related('user').all():
+            if tr.user and tr.user_id != user.id:
+                notify_user(
+                    tr.user,
+                    title=f"Special Day: {sd.title}",
+                    message=f"Admin marked {sd.date} as {sd.title} ({sd.get_category_display()}).",
+                    category='calendar',
+                    link='/calendar',
+                )
+
+        return Response({
+            'id': f'special-{sd.id}',
+            'special_day_id': sd.id,
+            'type': 'special',
+            'date': str(sd.date),
+            'title': sd.title,
+            'subtitle': f"{sd.get_category_display()}{' · ' + sd.description if sd.description else ''}",
+            'status': sd.category,
+            'color': '#db2777',
+            'bg': '#fce7f3',
+        }, status=status.HTTP_201_CREATED)
+
+    def delete(self, request, pk=None):
+        user = request.user
+        is_admin = user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        if not is_admin:
+            return Response(
+                {'error': 'Only institute administrators can remove special days.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        sd = SpecialDay.objects.filter(pk=pk).first()
+        if not sd:
+            return Response({'error': 'Special day not found.'}, status=status.HTTP_404_NOT_FOUND)
+        sd.delete()
+        return Response({'success': True}, status=status.HTTP_200_OK)
 
 
 

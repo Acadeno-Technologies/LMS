@@ -26,6 +26,7 @@ class StudentStatus(models.TextChoices):
     PENDING_VERIFICATION = 'pending_verification', 'Pending Verification'
     COMPLETED = 'completed', 'Completed'
     DROPPED = 'dropped', 'Dropped'
+    BLACKLISTED = 'blacklisted', 'Blacklisted'
 
 
 class PlacementStatus(models.TextChoices):
@@ -294,6 +295,7 @@ class Module(models.Model):
     weeks = models.IntegerField(null=True, blank=True)
     sort_order = models.IntegerField(default=0)
     is_done = models.BooleanField(default=False)
+    pdf_file = models.FileField(upload_to='syllabus_pdfs/', null=True, blank=True)
 
     class Meta:
         db_table = 'modules'
@@ -504,8 +506,13 @@ class TrainerTask(models.Model):
         related_name='trainer_tasks',
         help_text="Assigned student (or null for all students / batch)",
     )
+    student_topics = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Checklist of {id, student_id, student_name, student_reg_no, topic, completed} items for a single day task",
+    )
     description = models.TextField(blank=True)
-    deadline = models.DateField(null=True, blank=True)
+    deadline = models.DateField(null=True, blank=True, db_index=True)
     status = models.CharField(
         max_length=20,
         choices=TaskStatus.choices,
@@ -555,7 +562,9 @@ class Student(models.Model):
     email = models.CharField(max_length=120, null=True, blank=True, help_text="Synchronized with user.email (single source of truth)")
     phone = models.CharField(max_length=20, blank=True)
     resume_url = models.CharField(max_length=255, blank=True)
+    resume_file = models.FileField(upload_to='resumes/', null=True, blank=True)
     linkedin_url = models.CharField(max_length=255, blank=True)
+    github_url = models.CharField(max_length=255, blank=True)
     portfolio_url = models.CharField(max_length=255, blank=True)
     photo_url = models.CharField(max_length=255, blank=True)
     joined_on = models.DateField(null=True, blank=True)
@@ -563,6 +572,7 @@ class Student(models.Model):
         max_length=20,
         choices=StudentStatus.choices,
         default=StudentStatus.ACTIVE,
+        db_index=True,
     )
     placement_status = models.CharField(
         max_length=30,
@@ -570,7 +580,14 @@ class Student(models.Model):
         default=PlacementStatus.IN_TRAINING,
     )
 
-    # Convenience direct course and track assignment
+    # Direct trainer & course assignment (independent of syllabus/course)
+    trainer = models.ForeignKey(
+        Trainer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='students',
+    )
     course = models.ForeignKey(
         Course,
         on_delete=models.SET_NULL,
@@ -673,6 +690,7 @@ class Enrollment(models.Model):
         max_length=20,
         choices=StudentStatus.choices,
         default=StudentStatus.ACTIVE,
+        db_index=True,
     )
     progress_percent = models.DecimalField(
         max_digits=5,
@@ -874,7 +892,7 @@ class Attendance(models.Model):
         related_name='attendances',
         help_text="Class session this was marked in",
     )
-    attendance_date = models.DateField(default=timezone.localdate)
+    attendance_date = models.DateField(default=timezone.localdate, db_index=True)
     status = models.CharField(
         max_length=20,
         choices=AttendanceStatus.choices,
@@ -888,11 +906,19 @@ class Attendance(models.Model):
         related_name='marked_attendances',
         help_text="Trainer who marked it",
     )
+    marked_at = models.DateTimeField(auto_now=True, null=True, blank=True)
     note = models.CharField(max_length=255, blank=True)
 
     class Meta:
         db_table = 'attendance'
         ordering = ['-attendance_date', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student', 'attendance_date'],
+                condition=models.Q(student__isnull=False),
+                name='unique_student_attendance_date',
+            )
+        ]
 
     @property
     def date(self):
@@ -1299,6 +1325,35 @@ class Placement(models.Model):
 
     def __str__(self):
         return f"{self.student.name} - {self.company.name} ({self.job_role})"
+
+
+class SpecialDay(models.Model):
+    CATEGORY_CHOICES = [
+        ('holiday', 'Holiday'),
+        ('festival', 'Festival'),
+        ('event', 'Special Event'),
+        ('exam', 'Exam / Assessment'),
+    ]
+
+    date = models.DateField(db_index=True)
+    title = models.CharField(max_length=120)
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='holiday')
+    description = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_special_days',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'calendar_special_days'
+        ordering = ['date', 'id']
+
+    def __str__(self):
+        return f"{self.date} - {self.title}"
 
 
 # ==============================================================================

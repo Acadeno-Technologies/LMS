@@ -17,7 +17,8 @@ class StudentListSerializer(serializers.ModelSerializer):
     trainer_name = serializers.SerializerMethodField()
     attendance = serializers.SerializerMethodField()
     initials = serializers.SerializerMethodField()
-    resume = serializers.CharField(source='resume_url', default='', read_only=True)
+    resume = serializers.SerializerMethodField()
+    resume_file = serializers.FileField(read_only=True)
 
     class Meta:
         model = Student
@@ -38,10 +39,21 @@ class StudentListSerializer(serializers.ModelSerializer):
             'placement_status',
             'photo_url',
             'resume_url',
+            'resume_file',
             'resume',
+            'linkedin_url',
+            'github_url',
             'initials',
             'attendance',
         ]
+
+    def get_resume(self, obj):
+        if obj.resume_file:
+            try:
+                return obj.resume_file.url
+            except Exception:
+                pass
+        return obj.resume_url or ''
 
     def get_full_name(self, obj):
         if obj.user and (obj.user.first_name or obj.user.last_name):
@@ -68,6 +80,8 @@ class StudentListSerializer(serializers.ModelSerializer):
         return 'Regular Batch'
 
     def get_trainer_id(self, obj):
+        if obj.trainer_id:
+            return obj.trainer_id
         enrollments = list(obj.enrollments.all())
         if enrollments and enrollments[0].batch and enrollments[0].batch.trainer_id:
             return enrollments[0].batch.trainer_id
@@ -78,6 +92,8 @@ class StudentListSerializer(serializers.ModelSerializer):
         return None
 
     def get_trainer_name(self, obj):
+        if obj.trainer:
+            return obj.trainer.name
         enrollments = list(obj.enrollments.all())
         if enrollments and enrollments[0].batch and enrollments[0].batch.trainer:
             return enrollments[0].batch.trainer.name

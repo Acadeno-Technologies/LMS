@@ -4,7 +4,7 @@ from django.contrib.auth import authenticate
 from django.db import models, transaction
 from django.utils import timezone
 from datetime import timedelta
-from .models import MentorProfile, Trainer, Student, Course, User, Attendance
+from .models import MentorProfile, Trainer, Student, Course, User, Attendance, Skill, StudentSkillRating
 
 
 
@@ -158,13 +158,18 @@ class TrainerSerializer(serializers.ModelSerializer):
         return courses
 
     def get_students_count(self, obj):
+        annotated = getattr(obj, 'annotated_students_count', None)
+        if annotated is not None:
+            return annotated
         return Student.objects.filter(
-            models.Q(enrollments__batch__trainer=obj) |
-            models.Q(course=obj.course) |
-            models.Q(course__course_trainers__trainer=obj)
+            models.Q(trainer=obj) |
+            models.Q(trainer__isnull=True, enrollments__batch__trainer=obj)
         ).distinct().count()
 
     def get_open_tasks_count(self, obj):
+        annotated = getattr(obj, 'annotated_open_tasks_count', None)
+        if annotated is not None:
+            return annotated
         return obj.tasks.exclude(status='completed').count() if hasattr(obj, 'tasks') else 0
 
     def get_initials(self, obj):
@@ -271,6 +276,7 @@ class StudentSerializer(serializers.ModelSerializer):
     course_duration = serializers.SerializerMethodField()
     fee = serializers.SerializerMethodField()
     mock_interviews = serializers.SerializerMethodField()
+    soft_skills = serializers.SerializerMethodField()
     duration_months = serializers.SerializerMethodField()
     custom_modules = serializers.SerializerMethodField()
     resume = serializers.CharField(source='resume_url', required=False, allow_blank=True, allow_null=True)
@@ -290,8 +296,10 @@ class StudentSerializer(serializers.ModelSerializer):
             'phone',
             'photo_url',
             'resume_url',
+            'resume_file',
             'resume',
             'linkedin_url',
+            'github_url',
             'portfolio_url',
             'intern_id',
             'course',
@@ -313,6 +321,7 @@ class StudentSerializer(serializers.ModelSerializer):
             'custom_modules',
             'fee',
             'mock_interviews',
+            'soft_skills',
         ]
 
     def get_full_name(self, obj):
@@ -362,24 +371,43 @@ class StudentSerializer(serializers.ModelSerializer):
         last = parts[-1][0] if len(parts) > 1 else ''
         return (first + last).upper()
 
+    def _get_student_attendances(self, obj):
+        cache_dict = getattr(self, '_atts_cache', None)
+        if cache_dict is None:
+            cache_dict = {}
+            self._atts_cache = cache_dict
+        if obj.id not in cache_dict:
+            cache_dict[obj.id] = list(
+                Attendance.objects.filter(
+                    models.Q(student=obj) | models.Q(enrollment__student=obj)
+                )
+                .select_related('marked_by')
+                .distinct()
+                .order_by('-attendance_date', '-id')
+            )
+        return cache_dict[obj.id]
+
     def get_attendance(self, obj):
-        attendances = Attendance.objects.filter(
-            models.Q(student=obj) | models.Q(enrollment__student=obj)
-        ).distinct().order_by('-attendance_date', '-id')
+        atts = self._get_student_attendances(obj)
 
         today = timezone.localdate()
         monday = today - timedelta(days=today.weekday())
         saturday = monday + timedelta(days=5)
+        month_start = today.replace(day=1)
 
-        # 1-Week (6 Working Days: Monday to Saturday)
-        week_atts = attendances.filter(attendance_date__gte=monday, attendance_date__lte=saturday)
-        week_present = week_atts.filter(status__in=['present', 'P']).count()
-        week_late = week_atts.filter(status__in=['late', 'L']).count()
-        week_halfday = week_atts.filter(status__in=['halfday', 'half_day', 'H']).count()
-        week_leave = week_atts.filter(status__in=['leave', 'absent', 'A']).count()
+        # Single-pass in-memory aggregation
+        week_atts = [a for a in atts if monday <= a.attendance_date <= saturday]
+        week_by_date = {}
+        for a in week_atts:
+            if a.attendance_date not in week_by_date:
+                week_by_date[a.attendance_date] = a
+
+        week_present = sum(1 for a in week_atts if a.status in ('present', 'P'))
+        week_late = sum(1 for a in week_atts if a.status in ('late', 'L'))
+        week_halfday = sum(1 for a in week_atts if a.status in ('halfday', 'half_day', 'H'))
+        week_leave = sum(1 for a in week_atts if a.status in ('leave', 'absent', 'A'))
 
         week_recorded_total = week_present + week_late + week_halfday + week_leave
-        # 6 working days cycle
         week_total = max(6, week_recorded_total)
         week_divisor = week_total if week_total > 0 else 6
 
@@ -394,7 +422,7 @@ class StudentSerializer(serializers.ModelSerializer):
         week_days = []
         for i in range(6):
             d = monday + timedelta(days=i)
-            rec = week_atts.filter(attendance_date=d).first()
+            rec = week_by_date.get(d)
             s_val = rec.status if rec else 'unmarked'
             week_days.append({
                 'day': days_map.get(i),
@@ -405,12 +433,11 @@ class StudentSerializer(serializers.ModelSerializer):
             })
 
         # 1-Month (Current Month: 1st of month to today)
-        month_start = today.replace(day=1)
-        month_atts = attendances.filter(attendance_date__gte=month_start, attendance_date__lte=today)
-        month_present = month_atts.filter(status__in=['present', 'P']).count()
-        month_late = month_atts.filter(status__in=['late', 'L']).count()
-        month_halfday = month_atts.filter(status__in=['halfday', 'half_day', 'H']).count()
-        month_leave = month_atts.filter(status__in=['leave', 'absent', 'A']).count()
+        month_atts = [a for a in atts if month_start <= a.attendance_date <= today]
+        month_present = sum(1 for a in month_atts if a.status in ('present', 'P'))
+        month_late = sum(1 for a in month_atts if a.status in ('late', 'L'))
+        month_halfday = sum(1 for a in month_atts if a.status in ('halfday', 'half_day', 'H'))
+        month_leave = sum(1 for a in month_atts if a.status in ('leave', 'absent', 'A'))
         month_total = month_present + month_late + month_halfday + month_leave
         m_div = month_total if month_total > 0 else 1
         month_pct = round(((month_present + (month_halfday * 0.5) + (month_late * 0.8)) / m_div * 100), 1) if month_total > 0 else 100.0
@@ -455,11 +482,11 @@ class StudentSerializer(serializers.ModelSerializer):
         ]
 
         # All-Time Totals
-        all_total = attendances.count()
-        all_present = attendances.filter(status__in=['present', 'P']).count()
-        all_late = attendances.filter(status__in=['late', 'L']).count()
-        all_halfday = attendances.filter(status__in=['halfday', 'half_day', 'H']).count()
-        all_leave = attendances.filter(status__in=['leave', 'absent', 'A']).count()
+        all_total = len(atts)
+        all_present = sum(1 for a in atts if a.status in ('present', 'P'))
+        all_late = sum(1 for a in atts if a.status in ('late', 'L'))
+        all_halfday = sum(1 for a in atts if a.status in ('halfday', 'half_day', 'H'))
+        all_leave = sum(1 for a in atts if a.status in ('leave', 'absent', 'A'))
         all_pct = round(((all_present + (all_halfday * 0.5) + (all_late * 0.8)) / all_total * 100), 1) if all_total > 0 else 100.0
 
         # Breakdown defaults to 1 Week (6 Days)
@@ -541,7 +568,7 @@ class StudentSerializer(serializers.ModelSerializer):
             },
         ]
 
-        today_att = attendances.filter(attendance_date=today).first()
+        today_att = next((a for a in atts if a.attendance_date == today), None)
         today_status = today_att.status if today_att else 'unmarked'
 
         recent = [
@@ -551,7 +578,7 @@ class StudentSerializer(serializers.ModelSerializer):
                 'status': a.status,
                 'note': a.note or '',
             }
-            for a in attendances[:10]
+            for a in atts[:10]
         ]
 
         return {
@@ -578,9 +605,7 @@ class StudentSerializer(serializers.ModelSerializer):
         }
 
     def get_all_attendances(self, obj):
-        atts = Attendance.objects.filter(
-            models.Q(student=obj) | models.Q(enrollment__student=obj)
-        ).distinct().order_by('-attendance_date', '-id')
+        atts = self._get_student_attendances(obj)
         return [
             {
                 'id': a.id,
@@ -597,8 +622,7 @@ class StudentSerializer(serializers.ModelSerializer):
         if custom_mods.exists():
             done = custom_mods.filter(is_done=True).count()
             return round((done / custom_mods.count()) * 100, 1)
-        enr = obj.enrollments.first()
-        return float(enr.progress_percent) if enr and enr.progress_percent else 0.0
+        return 0.0
 
     def get_duration_months(self, obj):
         enr = obj.enrollments.first()
@@ -618,6 +642,13 @@ class StudentSerializer(serializers.ModelSerializer):
         return "6 Months"
 
     def get_fee(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if user and user.is_authenticated:
+            is_admin = user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+            role_low = getattr(user, 'role', '').lower()
+            if not is_admin and role_low in ['trainer', 'mentor']:
+                return None
         enr = obj.enrollments.first()
         if enr and hasattr(enr, 'fee') and enr.fee:
             f = enr.fee
@@ -632,13 +663,42 @@ class StudentSerializer(serializers.ModelSerializer):
         return [
             {
                 'id': m.id,
+                'round': m.round,
                 'round_type': m.get_round_display(),
-                'score': float(m.score) if m.score else None,
+                'interviewer': m.interviewer or '',
+                'score': float(m.score) if m.score is not None else None,
                 'feedback': m.feedback or '',
                 'date': str(m.interview_date) if m.interview_date else '',
             }
-            for m in obj.mock_interviews.all().order_by('-interview_date')
+            for m in obj.mock_interviews.all().order_by('-interview_date', '-id')
         ]
+
+    def get_soft_skills(self, obj):
+        default_skills = [
+            'Communication',
+            'Teamwork',
+            'Problem solving',
+            'Time management',
+            'Adaptability',
+            'Presentation',
+        ]
+        existing = {
+            sr.skill.name: sr.rating
+            for sr in obj.skill_ratings.select_related('skill').all()
+        }
+        ratings = {name: existing.get(name, 0) for name in default_skills}
+        # Include any extra skills if present
+        for k, v in existing.items():
+            if k not in ratings:
+                ratings[k] = v
+        rated_vals = [v for v in ratings.values() if v and v > 0]
+        avg = round(sum(rated_vals) / len(rated_vals), 1) if rated_vals else None
+        return {
+            'ratings': ratings,
+            'average': avg,
+            'rated_count': len(rated_vals),
+            'total_count': len(ratings),
+        }
 
     @transaction.atomic
     def create(self, validated_data):

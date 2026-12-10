@@ -1,0 +1,13 @@
+celery>=5.7.0
+channels>=4.3.2
+daphne>=4.2.3
+django
+django-celery-beat>=2.9.0
+django-cors-headers>=4.9.0
+djangorestframework>=3.18.3
+djangorestframework-simplejwt>=5.5.1
+drf-spectacular>=0.28.0
+psycopg[binary]>=3.3.9
+python-dotenv>=1.2.4
+redis>=8.2.0
+whitenoise>=6.8.2

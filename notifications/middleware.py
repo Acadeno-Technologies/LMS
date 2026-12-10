@@ -4,6 +4,7 @@ from channels.db import database_sync_to_async
 from channels.middleware import BaseMiddleware
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.db import close_old_connections
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
@@ -15,12 +16,15 @@ def get_user_from_token(raw_token: str):
     """Validate JWT access token and return active User or AnonymousUser."""
     if not raw_token:
         return AnonymousUser()
+    close_old_connections()
     try:
         validated = AccessToken(raw_token)
         user_id = validated.get('user_id')
         if not user_id:
             return AnonymousUser()
-        user = User.objects.filter(id=user_id, is_active=True).first()
+        user = User.objects.only('id', 'username', 'role', 'is_active', 'is_staff', 'is_superuser').filter(
+            id=user_id, is_active=True
+        ).first()
         return user if user else AnonymousUser()
     except (InvalidToken, TokenError, Exception):
         return AnonymousUser()

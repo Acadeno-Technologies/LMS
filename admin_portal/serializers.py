@@ -71,13 +71,18 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
         return obj.name or (obj.user.get_full_name() if obj.user else '') or (obj.user.username if obj.user else '')
 
     def get_students_count(self, obj):
+        annotated = getattr(obj, 'annotated_students_count', None)
+        if annotated is not None:
+            return annotated
         return Student.objects.filter(
-            models.Q(enrollments__batch__trainer=obj) |
-            models.Q(course=obj.course) |
-            models.Q(course__course_trainers__trainer=obj)
+            models.Q(trainer=obj) |
+            models.Q(trainer__isnull=True, enrollments__batch__trainer=obj)
         ).distinct().count()
 
     def get_open_tasks_count(self, obj):
+        annotated = getattr(obj, 'annotated_open_tasks_count', None)
+        if annotated is not None:
+            return annotated
         return obj.tasks.exclude(status='completed').count() if hasattr(obj, 'tasks') else 0
 
     def get_initials(self, obj):
@@ -92,10 +97,9 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
 
     def get_students(self, obj):
         students_qs = Student.objects.filter(
-            models.Q(enrollments__batch__trainer=obj) |
-            models.Q(course=obj.course) |
-            models.Q(course__course_trainers__trainer=obj)
-        ).distinct()
+            models.Q(trainer=obj) |
+            models.Q(trainer__isnull=True, enrollments__batch__trainer=obj)
+        ).select_related('course').distinct()
         result = []
         for s in students_qs:
             name = s.name
@@ -393,31 +397,38 @@ class AdminCourseSerializer(serializers.ModelSerializer):
             'syllabus_progress',
         ]
 
+    def _get_course_trainers(self, obj):
+        seen = {}
+        for t in obj.primary_trainers.all():
+            seen[t.id] = t.name
+        for tc in obj.course_trainers.all():
+            if tc.trainer_id and tc.trainer:
+                seen[tc.trainer_id] = tc.trainer.name
+        return list(seen.values())
+
     def get_students_count(self, obj):
+        annotated = getattr(obj, 'annotated_students_count', None)
+        if annotated is not None:
+            return annotated
         return Student.objects.filter(
             models.Q(course=obj) | models.Q(enrollments__course=obj)
         ).distinct().count()
 
     def get_trainers_count(self, obj):
-        return Trainer.objects.filter(
-            models.Q(course=obj) | models.Q(trainer_courses__course=obj)
-        ).distinct().count()
+        return len(self._get_course_trainers(obj))
 
     def get_trainers(self, obj):
-        trainers_qs = Trainer.objects.filter(
-            models.Q(course=obj) | models.Q(trainer_courses__course=obj)
-        ).distinct()
-        return [t.name for t in trainers_qs]
+        return self._get_course_trainers(obj)
 
     def get_syllabus_modules_count(self, obj):
-        return Module.objects.filter(course_duration__course=obj).count()
+        return sum(len(d.modules.all()) for d in obj.durations.all())
 
     def get_syllabus_progress(self, obj):
-        mods = Module.objects.filter(course_duration__course=obj)
-        if not mods.exists():
+        mods = [m for d in obj.durations.all() for m in d.modules.all()]
+        if not mods:
             return 0
         done = sum(1 for m in mods if m.is_done)
-        return round(done / mods.count() * 100)
+        return round(done / len(mods) * 100)
 
     def get_durations(self, obj):
         return [
@@ -427,7 +438,7 @@ class AdminCourseSerializer(serializers.ModelSerializer):
                 'fee_amount': float(d.fee_amount) if d.fee_amount else 0,
                 'syllabus_doc_url': d.syllabus_doc_url or '',
             }
-            for d in obj.durations.all().order_by('months')
+            for d in sorted(obj.durations.all(), key=lambda x: x.months)
         ]
 
 
@@ -442,6 +453,7 @@ class AdminSyllabusSerializer(serializers.ModelSerializer):
     )
     duration_months = serializers.IntegerField(read_only=True)
     doc_url = serializers.CharField(read_only=True)
+    pdf_url = serializers.SerializerMethodField()
     order = serializers.IntegerField(source='sort_order', required=False)
     topics = serializers.SerializerMethodField()
 
@@ -460,10 +472,21 @@ class AdminSyllabusSerializer(serializers.ModelSerializer):
             'order',
             'is_done',
             'doc_url',
+            'pdf_file',
+            'pdf_url',
         ]
         extra_kwargs = {
             'course_duration': {'required': False},
+            'pdf_file': {'required': False, 'allow_null': True},
         }
+
+    def get_pdf_url(self, obj):
+        if obj.pdf_file:
+            try:
+                return obj.pdf_file.url
+            except Exception:
+                return None
+        return None
 
     def get_topics(self, obj):
         return [
@@ -525,6 +548,7 @@ class TrainerTaskSerializer(serializers.ModelSerializer):
             'student',
             'student_name',
             'student_reg_no',
+            'student_topics',
             'title',
             'desc',
             'description',

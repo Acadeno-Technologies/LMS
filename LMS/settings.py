@@ -14,31 +14,34 @@ import os
 import sys
 from datetime import timedelta
 from pathlib import Path
+from celery.schedules import crontab
 from dotenv import load_dotenv
 # Load environment variables from .env
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
-SECRET_KEY = os.getenv('SECRET_KEY', 'default-insecure-key')
+SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-s1ccu*b=9!3pfmac%4h&tx751@c+p68wo2nqd7fsb9co##8qqc')
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
 
+ALLOWED_HOSTS = [
+    h.strip() for h in os.getenv('ALLOWED_HOSTS', '*').split(',') if h.strip()
+]
 
-
-
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
-
-
-
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-s1ccu*b=9!3pfmac%4h&tx751@c+p68wo2nqd7fsb9co##8qqc'
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
-
-ALLOWED_HOSTS = ['*']
+# Support reverse-proxy / ngrok / Render HTTPS tunnels
+USE_X_FORWARDED_HOST = True
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:8000',
+    'http://127.0.0.1:8000',
+    'https://*.ngrok-free.app',
+    'https://*.ngrok-free.dev',
+    'https://*.ngrok.io',
+    'https://*.ngrok.app',
+    'https://*.onrender.com',
+    'https://acadeno-lms-frontend-6lcr.vercel.app',
+]
 
 
 # Application definition
@@ -57,6 +60,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',
     'drf_spectacular',
+    'django_celery_beat',
     # Local apps
     'accounts',
     'admin_portal',
@@ -82,9 +86,18 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 
+try:
+    import whitenoise  # noqa: F401
+    _HAS_WHITENOISE = True
+except ImportError:
+    _HAS_WHITENOISE = False
+
 MIDDLEWARE = [
+    'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    *(['whitenoise.middleware.WhiteNoiseMiddleware'] if _HAS_WHITENOISE else []),
     'corsheaders.middleware.CorsMiddleware',
+    'LMS.cache_middleware.APIRedisCacheMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -115,6 +128,15 @@ WSGI_APPLICATION = 'LMS.wsgi.application'
 
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
+_db_sslmode = os.getenv('DB_SSLMODE', '').strip()
+_db_port = str(os.getenv('DB_PORT', '')).strip()
+_db_options = {}
+if _db_sslmode:
+    _db_options['sslmode'] = _db_sslmode
+if _db_port == '6543':
+    # PgBouncer transaction pooling (Supabase port 6543) does not support prepared statements
+    _db_options['prepare_threshold'] = None
+
 DATABASES = {
     'default': {
         'ENGINE': os.getenv('DB_ENGINE', 'django.db.backends.sqlite3'),
@@ -122,7 +144,11 @@ DATABASES = {
         'USER': os.getenv('DB_USER', ''),
         'PASSWORD': os.getenv('DB_PASSWORD', ''),
         'HOST': os.getenv('DB_HOST', ''),
-        'PORT': os.getenv('DB_PORT', ''),
+        'PORT': _db_port,
+        'CONN_MAX_AGE': int(os.getenv('DB_CONN_MAX_AGE', '0')),
+        'CONN_HEALTH_CHECKS': True,
+        **({'DISABLE_SERVER_SIDE_CURSORS': True} if _db_port == '6543' else {}),
+        **({'OPTIONS': _db_options} if _db_options else {}),
     }
 }
 
@@ -136,6 +162,28 @@ if 'test' in sys.argv:
     PASSWORD_HASHERS = [
         'django.contrib.auth.hashers.MD5PasswordHasher',
     ]
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        }
+    }
+elif not DEBUG and not os.getenv('REDIS_CACHE_URL'):
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': os.getenv('REDIS_CACHE_URL', 'redis://127.0.0.1:6379/1'),
+            'TIMEOUT': 300,
+            'OPTIONS': {
+                'protocol': 2,
+            },
+        }
+    }
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
@@ -160,20 +208,39 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = os.getenv('TIME_ZONE', 'Asia/Kolkata')
 
 USE_I18N = True
 
 USE_TZ = True
+
+# Celery & Celery Beat Configuration
+CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', 'redis://localhost:6379/0')
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = False
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+
+CELERY_BEAT_SCHEDULE = {
+    'send-morning-attendance-reminder': {
+        'task': 'attendance.tasks.send_missing_attendance_reminders',
+        'schedule': crontab(hour=9, minute=30),
+    },
+}
 
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = '/assets/'
-STATICFILES_DIRS = [
-    BASE_DIR / 'frontend' / 'dist' / 'assets',
-]
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+_frontend_assets_dir = BASE_DIR / 'frontend' / 'dist' / 'assets'
+STATICFILES_DIRS = [_frontend_assets_dir] if _frontend_assets_dir.exists() else []
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 
 
 # Default primary key field type
@@ -190,8 +257,10 @@ MAILERS = {
 }
 
 # CORS Configuration for React Frontend
+from corsheaders.defaults import default_headers
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = (*default_headers, 'ngrok-skip-browser-warning')
 
 # Django REST Framework & JWT Configuration
 REST_FRAMEWORK = {

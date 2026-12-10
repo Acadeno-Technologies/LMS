@@ -27,7 +27,7 @@ def run():
     admin_user, _ = User.objects.get_or_create(
         username='midhun',
         defaults={
-            'email': 'midhunchandran230@gmail.com',
+            'email': 'acadeno_admin@gmail.com',
             'first_name': 'Midhun',
             'last_name': 'Chandran',
             'role': UserRole.ADMIN,
@@ -35,7 +35,8 @@ def run():
             'is_superuser': True,
         }
     )
-    admin_user.set_password('midhun123')
+    admin_user.email = 'acadeno_admin@gmail.com'
+    admin_user.set_password('acadeno2027')
     admin_user.save()
 
     admin_profile, _ = AdminProfile.objects.get_or_create(
@@ -47,7 +48,7 @@ def run():
             'photo_url': '',
         }
     )
-    print("✓ Admin created: midhun / midhunchandran230@gmail.com (pwd: midhun123)")
+    print("✓ Admin created: midhun / acadeno_admin@gmail.com (pwd: acadeno2027)")
 
     # 2. Skills
     skills_list = [
