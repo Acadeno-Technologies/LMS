@@ -510,7 +510,15 @@ class TrainerAttendanceMarkAPIView(APIView):
             note = item.get('note', '')
             if s_id and st_val:
                 try:
-                    student = Student.objects.get(id=s_id)
+                    student_qs = Student.objects.filter(id=s_id)
+                    if not is_admin and trainer:
+                        student_qs = student_qs.filter(
+                            models.Q(trainer=trainer) |
+                            models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
+                        ).distinct()
+                    student = student_qs.first()
+                    if not student:
+                        continue
                     enrollment = student.enrollments.first()
                     marked_by_val = trainer
                     if not marked_by_val and student.course and student.course.primary_trainers.first():
@@ -1142,33 +1150,78 @@ class TrainerCurrentOrListView(APIView):
 
 
 class TrainerListAPIView(generics.ListCreateAPIView):
-    queryset = (
-        Trainer.objects.select_related('user', 'department', 'course')
-        .annotate(
-            annotated_students_count=models.Count('students', distinct=True),
-            annotated_open_tasks_count=models.Count(
-                'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
-            ),
-        )
-        .all()
-    )
     serializer_class = TrainerSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = (
+            Trainer.objects.select_related('user', 'department', 'course')
+            .annotate(
+                annotated_students_count=models.Count('students', distinct=True),
+                annotated_open_tasks_count=models.Count(
+                    'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+                ),
+            )
+            .all()
+        )
+        user = self.request.user
+        is_admin = user and user.is_authenticated and (
+            user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        )
+        if not is_admin and user and user.is_authenticated:
+            qs = qs.filter(user=user)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        user = request.user
+        is_admin = user and user.is_authenticated and (
+            user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        )
+        if not is_admin:
+            return Response({'error': 'Only institute administrators can create trainers.'}, status=status.HTTP_403_FORBIDDEN)
+        return super().create(request, *args, **kwargs)
 
 
 class TrainerDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = (
-        Trainer.objects.select_related('user', 'department', 'course')
-        .annotate(
-            annotated_students_count=models.Count('students', distinct=True),
-            annotated_open_tasks_count=models.Count(
-                'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
-            ),
-        )
-        .all()
-    )
     serializer_class = TrainerSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = (
+            Trainer.objects.select_related('user', 'department', 'course')
+            .annotate(
+                annotated_students_count=models.Count('students', distinct=True),
+                annotated_open_tasks_count=models.Count(
+                    'tasks', filter=~models.Q(tasks__status='completed'), distinct=True
+                ),
+            )
+            .all()
+        )
+        user = self.request.user
+        is_admin = user and user.is_authenticated and (
+            user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        )
+        if not is_admin and user and user.is_authenticated:
+            qs = qs.filter(user=user)
+        return qs
+
+    def update(self, request, *args, **kwargs):
+        user = request.user
+        is_admin = user and user.is_authenticated and (
+            user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        )
+        if not is_admin:
+            return Response({'error': 'Only institute administrators can update trainers.'}, status=status.HTTP_403_FORBIDDEN)
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        user = request.user
+        is_admin = user and user.is_authenticated and (
+            user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN'
+        )
+        if not is_admin:
+            return Response({'error': 'Only institute administrators can delete trainers.'}, status=status.HTTP_403_FORBIDDEN)
+        return super().destroy(request, *args, **kwargs)
 
 
 class StudentListAPIView(generics.ListCreateAPIView):

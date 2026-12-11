@@ -563,6 +563,20 @@ class AdminSyllabusToggleDoneView(APIView):
 # STUDENT CUSTOM SYLLABUS & MODULES (TRAINER MODULE CREATION)
 # ============================================================
 
+def _trainer_can_access_student(user, student):
+    if not user or not user.is_authenticated or not student:
+        return False
+    if user.is_staff or user.is_superuser or getattr(user, 'role', '').upper() == 'ADMIN':
+        return True
+    trainer = getattr(user, 'trainer_profile', None) or Trainer.objects.filter(user=user).first()
+    if not trainer:
+        return False
+    return Student.objects.filter(pk=student.pk).filter(
+        models.Q(trainer=trainer) |
+        models.Q(trainer__isnull=True, enrollments__batch__trainer=trainer)
+    ).exists()
+
+
 class StudentCustomModuleListView(APIView):
     """
     GET /api/admin/students/<student_id>/modules/
@@ -575,6 +589,8 @@ class StudentCustomModuleListView(APIView):
         student = Student.objects.filter(id=student_id).first()
         if not student:
             return Response({'error': 'Student not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         from accounts.models import StudentCustomModule
         modules = StudentCustomModule.objects.filter(student=student).prefetch_related('topics').order_by('sort_order', 'id')
@@ -585,6 +601,8 @@ class StudentCustomModuleListView(APIView):
         student = Student.objects.filter(id=student_id).first()
         if not student:
             return Response({'error': 'Student not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         from accounts.models import StudentCustomModule, StudentCustomTopic
         data = request.data
@@ -633,9 +651,11 @@ class StudentCustomModuleDetailView(APIView):
 
     def patch(self, request, student_id, pk):
         from accounts.models import StudentCustomModule
-        module = StudentCustomModule.objects.filter(id=pk, student_id=student_id).first()
+        module = StudentCustomModule.objects.select_related('student').filter(id=pk, student_id=student_id).first()
         if not module:
             return Response({'error': 'Custom module not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, module.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         data = request.data
         if 'title' in data and data['title'].strip():
@@ -673,9 +693,11 @@ class StudentCustomModuleDetailView(APIView):
 
     def delete(self, request, student_id, pk):
         from accounts.models import StudentCustomModule
-        module = StudentCustomModule.objects.filter(id=pk, student_id=student_id).first()
+        module = StudentCustomModule.objects.select_related('student').filter(id=pk, student_id=student_id).first()
         if not module:
             return Response({'error': 'Custom module not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, module.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         student = module.student
         module.delete()
@@ -703,13 +725,15 @@ class StudentCustomTopicToggleView(APIView):
 
     def post(self, request, student_id, module_id, topic_id):
         from accounts.models import StudentCustomTopic
-        topic = StudentCustomTopic.objects.filter(
+        topic = StudentCustomTopic.objects.select_related('module__student').filter(
             id=topic_id,
             module_id=module_id,
             module__student_id=student_id
         ).first()
         if not topic:
             return Response({'error': 'Topic not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, topic.module.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         topic.is_completed = not topic.is_completed
         topic.save()
@@ -760,9 +784,11 @@ class StudentCustomTopicManageView(APIView):
 
     def post(self, request, student_id, module_id):
         from accounts.models import StudentCustomModule, StudentCustomTopic
-        module = StudentCustomModule.objects.filter(id=module_id, student_id=student_id).first()
+        module = StudentCustomModule.objects.select_related('student').filter(id=module_id, student_id=student_id).first()
         if not module:
             return Response({'error': 'Module not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, module.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         title = request.data.get('title', '').strip()
         if not title:
@@ -786,13 +812,15 @@ class StudentCustomTopicManageView(APIView):
     def delete(self, request, student_id, module_id, topic_id=None):
         from accounts.models import StudentCustomTopic
         target_id = topic_id or request.data.get('topic_id')
-        topic = StudentCustomTopic.objects.filter(
+        topic = StudentCustomTopic.objects.select_related('module__student').filter(
             id=target_id,
             module_id=module_id,
             module__student_id=student_id
         ).first()
         if not topic:
             return Response({'error': 'Part not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, topic.module.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         module = topic.module
         topic.delete()
@@ -820,6 +848,8 @@ class StudentCustomModuleReorderView(APIView):
         student = Student.objects.filter(id=student_id).first()
         if not student:
             return Response({'error': 'Student not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         order_list = request.data.get('order', [])
         if not isinstance(order_list, list):
@@ -847,6 +877,8 @@ class StudentAssignSyllabusView(APIView):
         student = Student.objects.filter(id=student_id).first()
         if not student:
             return Response({'error': 'Student not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         duration_months = int(request.data.get('duration') or 6)
         course_id = request.data.get('course_id') or (student.course_id if student.course else None)
@@ -931,6 +963,8 @@ class StudentCourseStatusUpdateView(APIView):
         student = Student.objects.filter(id=student_id).first()
         if not student:
             return Response({'error': 'Student not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         new_status = request.data.get('status', '').strip().lower()
         new_placement = request.data.get('placement_status', '').strip().lower()
@@ -1252,9 +1286,11 @@ class AttendanceDetailView(APIView):
 
     def patch(self, request, pk):
         from accounts.models import Attendance
-        att = Attendance.objects.filter(id=pk).first()
+        att = Attendance.objects.select_related('student').filter(id=pk).first()
         if not att:
             return Response({'error': 'Attendance record not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, att.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         data = request.data
         if 'status' in data:
@@ -1279,9 +1315,11 @@ class AttendanceDetailView(APIView):
 
     def delete(self, request, pk):
         from accounts.models import Attendance
-        att = Attendance.objects.filter(id=pk).first()
+        att = Attendance.objects.select_related('student').filter(id=pk).first()
         if not att:
             return Response({'error': 'Attendance record not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, att.student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
         att.delete()
         return Response({'message': 'Attendance record removed successfully'})
 
@@ -1299,6 +1337,8 @@ class StudentAttendanceCreateOrUpdateView(APIView):
         student = Student.objects.filter(id=student_id).first()
         if not student:
             return Response({'error': 'Student not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not _trainer_can_access_student(request.user, student):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         date_str = request.data.get('date') or timezone.localdate().isoformat()
         status_val = request.data.get('status', 'present')
