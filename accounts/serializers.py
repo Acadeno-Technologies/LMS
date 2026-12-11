@@ -618,7 +618,7 @@ class StudentSerializer(serializers.ModelSerializer):
                 'note': a.note or '',
                 'marked_by': a.marked_by.name if a.marked_by else 'Trainer',
             }
-            for a in atts
+            for a in atts[:90]
         ]
 
     def get_progress_percent(self, obj):
