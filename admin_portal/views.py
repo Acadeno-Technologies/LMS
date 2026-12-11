@@ -497,26 +497,33 @@ class AdminSyllabusListCreateView(generics.ListCreateAPIView):
         self._save_topics(module)
 
     def _save_topics(self, module):
-        raw_topics = self.request.data.get('topics')
-        if isinstance(raw_topics, str):
-            raw_str = raw_topics.strip()
-            if raw_str.startswith('['):
-                try:
-                    import json
-                    raw_topics = json.loads(raw_str)
-                except Exception:
-                    raw_topics = [t.strip() for t in raw_str.split(',') if t.strip()]
-            else:
+        _sync_module_topics(module, self.request.data.get('topics'), replace=False)
+
+
+def _sync_module_topics(module, raw_topics, replace=False):
+    if raw_topics is None:
+        return
+    if isinstance(raw_topics, str):
+        raw_str = raw_topics.strip()
+        if raw_str.startswith('['):
+            try:
+                import json
+                raw_topics = json.loads(raw_str)
+            except Exception:
                 raw_topics = [t.strip() for t in raw_str.split(',') if t.strip()]
-        if isinstance(raw_topics, list):
-            for idx, item in enumerate(raw_topics, start=1):
-                t_title = item.get('title') if isinstance(item, dict) else str(item).strip()
-                if t_title:
-                    Topic.objects.get_or_create(
-                        module=module,
-                        title=t_title,
-                        defaults={'sort_order': idx}
-                    )
+        else:
+            raw_topics = [t.strip() for t in raw_str.split(',') if t.strip()]
+    if isinstance(raw_topics, list):
+        if replace:
+            module.topics.all().delete()
+        for idx, item in enumerate(raw_topics, start=1):
+            t_title = item.get('title') if isinstance(item, dict) else str(item).strip()
+            if t_title:
+                Topic.objects.get_or_create(
+                    module=module,
+                    title=t_title,
+                    defaults={'sort_order': idx}
+                )
 
 
 class AdminSyllabusDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -527,6 +534,11 @@ class AdminSyllabusDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = AdminSyllabusSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     queryset = Module.objects.all()
+
+    def perform_update(self, serializer):
+        module = serializer.save()
+        if 'topics' in self.request.data:
+            _sync_module_topics(module, self.request.data.get('topics'), replace=True)
 
 
 class AdminSyllabusToggleDoneView(APIView):
