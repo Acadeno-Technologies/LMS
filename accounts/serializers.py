@@ -416,7 +416,7 @@ class StudentSerializer(serializers.ModelSerializer):
         week_halfday_pct = round((week_halfday / week_divisor * 100), 1)
         week_leave_pct = round((week_leave / week_divisor * 100), 1)
 
-        week_pct = round(((week_present + (week_halfday * 0.5) + (week_late * 0.8)) / week_divisor * 100), 1) if week_recorded_total > 0 else 100.0
+        week_pct = round(((week_present + (week_halfday * 0.5) + (week_late * 0.8)) / week_divisor * 100), 1) if week_recorded_total > 0 else 0.0
 
         days_map = {0: 'Mon', 1: 'Tue', 2: 'Wed', 3: 'Thu', 4: 'Fri', 5: 'Sat'}
         week_days = []
@@ -440,7 +440,7 @@ class StudentSerializer(serializers.ModelSerializer):
         month_leave = sum(1 for a in month_atts if a.status in ('leave', 'absent', 'A'))
         month_total = month_present + month_late + month_halfday + month_leave
         m_div = month_total if month_total > 0 else 1
-        month_pct = round(((month_present + (month_halfday * 0.5) + (month_late * 0.8)) / m_div * 100), 1) if month_total > 0 else 100.0
+        month_pct = round(((month_present + (month_halfday * 0.5) + (month_late * 0.8)) / m_div * 100), 1) if month_total > 0 else 0.0
 
         month_breakdown = [
             {
@@ -487,7 +487,7 @@ class StudentSerializer(serializers.ModelSerializer):
         all_late = sum(1 for a in atts if a.status in ('late', 'L'))
         all_halfday = sum(1 for a in atts if a.status in ('halfday', 'half_day', 'H'))
         all_leave = sum(1 for a in atts if a.status in ('leave', 'absent', 'A'))
-        all_pct = round(((all_present + (all_halfday * 0.5) + (all_late * 0.8)) / all_total * 100), 1) if all_total > 0 else 100.0
+        all_pct = round(((all_present + (all_halfday * 0.5) + (all_late * 0.8)) / all_total * 100), 1) if all_total > 0 else 0.0
 
         # Breakdown defaults to 1 Week (6 Days)
         breakdown = [

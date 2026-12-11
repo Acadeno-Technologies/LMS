@@ -294,7 +294,7 @@ class AdminStudentSerializer(serializers.ModelSerializer):
         present = attendances.filter(status__in=['present', 'late', 'P', 'L']).count()
         absent = attendances.filter(status__in=['absent', 'A']).count()
         late = attendances.filter(status__in=['late', 'L']).count()
-        percentage = round((present / total * 100), 1) if total > 0 else 100.0
+        percentage = round((present / total * 100), 1) if total > 0 else 0.0
 
         today = timezone.localdate()
         today_att = attendances.filter(attendance_date=today).first()

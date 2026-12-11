@@ -213,7 +213,7 @@ class StudentListAPIView(generics.ListCreateAPIView):
                 pres = row['present']
                 late = row['late']
                 hd = row['halfday']
-                pct = round(((pres + (hd * 0.5) + (late * 0.8)) / tot * 100), 1) if tot > 0 else 100.0
+                pct = round(((pres + (hd * 0.5) + (late * 0.8)) / tot * 100), 1) if tot > 0 else 0.0
                 stats_map[sid] = {'total': tot, 'present': pres, 'pct': pct}
 
             # Batch fetch course trainers in a single query

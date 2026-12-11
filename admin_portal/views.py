@@ -1041,7 +1041,7 @@ class AdminAttendanceReportView(APIView):
         halfday_pct = round((halfday / divisor * 100), 1) if total > 0 else 0
         leave_pct = round((leave / divisor * 100), 1) if total > 0 else 0
 
-        pct = round(((present + (halfday * 0.5) + (late * 0.8)) / divisor * 100), 1) if total > 0 else 100.0
+        pct = round(((present + (halfday * 0.5) + (late * 0.8)) / divisor * 100), 1) if recorded_count > 0 else 0.0
 
         by_date = {}
         for a in records_list:

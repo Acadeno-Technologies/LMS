@@ -108,11 +108,11 @@ class StudentListSerializer(serializers.ModelSerializer):
         stats_map = self.context.get('stats_map', {})
 
         today_status = att_map.get(obj.id, 'unmarked')
-        stats = stats_map.get(obj.id, {'total': 0, 'present': 0, 'pct': 100})
+        stats = stats_map.get(obj.id, {'total': 0, 'present': 0, 'pct': 0.0})
 
         return {
             'today_status': today_status,
-            'percentage': stats.get('pct', 100),
+            'percentage': stats.get('pct', 0.0),
             'present_count': stats.get('present', 0),
             'total_sessions': stats.get('total', 0),
         }
