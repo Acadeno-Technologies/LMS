@@ -188,7 +188,7 @@ class StudentListAPIView(generics.ListCreateAPIView):
                 title='New Student Pending Verification',
                 message=f"{submitter} submitted {student.name} for enrollment verification.",
                 category='student_verification',
-                link='/students',
+                link='/students?status=pending_verification',
             )
 
     def get_serializer_context(self):
