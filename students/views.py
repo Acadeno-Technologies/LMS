@@ -236,10 +236,12 @@ class StudentDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         queryset = Student.objects.select_related('user', 'course', 'trainer').prefetch_related(
+            'course__course_trainers__trainer',
             'enrollments__batch__trainer',
             'enrollments__course_duration',
             'enrollments__fee__payments',
             'custom_modules__topics',
+            'custom_modules__assigned_by',
             'mock_interviews',
             'skill_ratings__skill',
         ).all()

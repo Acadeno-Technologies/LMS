@@ -330,37 +330,41 @@ class StudentSerializer(serializers.ModelSerializer):
     def get_intern_id(self, obj):
         return f"STU-{obj.id:04d}"
 
+    def _get_first_enrollment(self, obj):
+        enrollments = list(obj.enrollments.all())
+        return enrollments[0] if enrollments else None
+
+    def _get_resolved_trainer(self, obj):
+        if obj.trainer:
+            return obj.trainer
+        enr = self._get_first_enrollment(obj)
+        batch = enr.batch if enr and enr.batch else None
+        if batch and batch.trainer:
+            return batch.trainer
+        if obj.course:
+            course_trainers = list(obj.course.course_trainers.all())
+            if course_trainers and course_trainers[0].trainer:
+                return course_trainers[0].trainer
+            cache = getattr(self, '_course_trainer_cache', None)
+            if cache is None:
+                cache = {}
+                self._course_trainer_cache = cache
+            if obj.course_id not in cache:
+                cache[obj.course_id] = Trainer.objects.filter(course=obj.course).first()
+            return cache[obj.course_id]
+        return None
+
     def get_batch_name(self, obj):
-        enr = obj.enrollments.first()
+        enr = self._get_first_enrollment(obj)
         return enr.batch.name if enr and enr.batch else 'Regular'
 
     def get_trainer_id(self, obj):
-        enr = obj.enrollments.first()
-        batch = enr.batch if enr and enr.batch else None
-        if batch and batch.trainer:
-            return batch.trainer.id
-        if obj.course:
-            tc = obj.course.course_trainers.first()
-            if tc and tc.trainer:
-                return tc.trainer.id
-            t = Trainer.objects.filter(course=obj.course).first()
-            if t:
-                return t.id
-        return None
+        trainer = self._get_resolved_trainer(obj)
+        return trainer.id if trainer else None
 
     def get_trainer_name(self, obj):
-        enr = obj.enrollments.first()
-        batch = enr.batch if enr and enr.batch else None
-        if batch and batch.trainer:
-            return batch.trainer.name
-        if obj.course:
-            tc = obj.course.course_trainers.first()
-            if tc and tc.trainer:
-                return tc.trainer.name
-            t = Trainer.objects.filter(course=obj.course).first()
-            if t:
-                return t.name
-        return 'Unassigned'
+        trainer = self._get_resolved_trainer(obj)
+        return trainer.name if trainer else 'Unassigned'
 
     def get_initials(self, obj):
         name = self.get_full_name(obj)
@@ -618,25 +622,25 @@ class StudentSerializer(serializers.ModelSerializer):
         ]
 
     def get_progress_percent(self, obj):
-        custom_mods = obj.custom_modules.all()
-        if custom_mods.exists():
-            done = custom_mods.filter(is_done=True).count()
-            return round((done / custom_mods.count()) * 100, 1)
+        custom_mods = list(obj.custom_modules.all())
+        if custom_mods:
+            done = sum(1 for m in custom_mods if m.is_done)
+            return round((done / len(custom_mods)) * 100, 1)
         return 0.0
 
     def get_duration_months(self, obj):
-        enr = obj.enrollments.first()
+        enr = self._get_first_enrollment(obj)
         if enr and enr.course_duration:
             return enr.course_duration.months
         return 6
 
     def get_custom_modules(self, obj):
-        mods = obj.custom_modules.prefetch_related('topics').order_by('sort_order', 'id')
+        mods = sorted(obj.custom_modules.all(), key=lambda m: (m.sort_order, m.id))
         from admin_portal.serializers import StudentCustomModuleSerializer
         return StudentCustomModuleSerializer(mods, many=True).data
 
     def get_course_duration(self, obj):
-        enr = obj.enrollments.first()
+        enr = self._get_first_enrollment(obj)
         if enr and enr.course_duration:
             return f"{enr.course_duration.months} Months"
         return "6 Months"
@@ -649,7 +653,7 @@ class StudentSerializer(serializers.ModelSerializer):
             role_low = getattr(user, 'role', '').lower()
             if not is_admin and role_low in ['trainer', 'mentor']:
                 return None
-        enr = obj.enrollments.first()
+        enr = self._get_first_enrollment(obj)
         if enr and hasattr(enr, 'fee') and enr.fee:
             f = enr.fee
             return {
@@ -660,6 +664,11 @@ class StudentSerializer(serializers.ModelSerializer):
         return {'total_amount': 45000.0, 'paid_amount': 45000.0, 'status': 'Paid'}
 
     def get_mock_interviews(self, obj):
+        mocks = sorted(
+            obj.mock_interviews.all(),
+            key=lambda m: (m.interview_date.toordinal() if m.interview_date else 0, m.id),
+            reverse=True,
+        )
         return [
             {
                 'id': m.id,
@@ -670,7 +679,7 @@ class StudentSerializer(serializers.ModelSerializer):
                 'feedback': m.feedback or '',
                 'date': str(m.interview_date) if m.interview_date else '',
             }
-            for m in obj.mock_interviews.all().order_by('-interview_date', '-id')
+            for m in mocks
         ]
 
     def get_soft_skills(self, obj):
@@ -684,7 +693,7 @@ class StudentSerializer(serializers.ModelSerializer):
         ]
         existing = {
             sr.skill.name: sr.rating
-            for sr in obj.skill_ratings.select_related('skill').all()
+            for sr in obj.skill_ratings.all()
         }
         ratings = {name: existing.get(name, 0) for name in default_skills}
         # Include any extra skills if present
