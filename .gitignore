@@ -29,4 +29,8 @@ staticfiles/
 .env.*
 !.env.example
 # Exclude Frontend from Backend Repo
-frontend/
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
