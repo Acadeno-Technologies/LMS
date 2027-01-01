@@ -242,6 +242,22 @@ STATICFILES_DIRS = [_frontend_assets_dir] if _frontend_assets_dir.exists() else 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# Supabase Storage (permanent cloud storage for resumes, syllabus PDFs, and avatars)
+# Automatically activates when both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set.
+SUPABASE_URL = os.getenv('SUPABASE_URL', '').strip()
+SUPABASE_SERVICE_ROLE_KEY = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '').strip()
+SUPABASE_STORAGE_BUCKET = os.getenv('SUPABASE_STORAGE_BUCKET', 'lms-media').strip() or 'lms-media'
+
+if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'LMS.storage.SupabaseStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
