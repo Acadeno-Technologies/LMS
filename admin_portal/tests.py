@@ -596,3 +596,57 @@ class AdminPortalAPITests(TestCase):
         }, format='json')
         self.assertEqual(ok_assign.status_code, status.HTTP_200_OK)
         self.assertEqual(ok_assign.data['duration'], 9)
+
+    def test_supabase_storage_upload_url_delete_and_safety(self):
+        from unittest.mock import MagicMock, patch
+        from django.core.files.base import ContentFile
+        from LMS.storage import SupabaseStorage
+
+        storage = SupabaseStorage(
+            supabase_url='https://demo.supabase.co/',
+            service_key='test-service-key',
+            bucket='lms-media',
+        )
+
+        # Path traversal blocked
+        with self.assertRaises(ValueError):
+            storage._normalize_name('../secrets.txt')
+
+        # Unique sanitized filename
+        available = storage.get_available_name('resumes/Pavana Sanath Resume (2).pdf')
+        self.assertTrue(available.startswith('resumes/Pavana_Sanath_Resume__2_'))
+        self.assertTrue(available.endswith('.pdf'))
+
+        # Upload sends POST with auth headers & Content-Type
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured['url'] = req.full_url
+            captured['method'] = req.get_method()
+            captured['headers'] = dict(req.header_items())
+            captured['data'] = req.data
+            return mock_resp
+
+        with patch('LMS.storage.urllib.request.urlopen', side_effect=fake_urlopen):
+            saved = storage.save('resumes/test_resume.pdf', ContentFile(b'%PDF-1.4 demo'))
+
+        self.assertEqual(captured['method'], 'POST')
+        self.assertTrue(captured['url'].startswith('https://demo.supabase.co/storage/v1/object/lms-media/resumes/test_resume_'))
+        self.assertEqual(captured['headers']['Authorization'], 'Bearer test-service-key')
+        self.assertEqual(captured['headers']['Apikey'], 'test-service-key')
+        self.assertEqual(captured['headers']['Content-type'], 'application/pdf')
+        self.assertEqual(captured['data'], b'%PDF-1.4 demo')
+        self.assertEqual(
+            storage.url(saved),
+            f'https://demo.supabase.co/storage/v1/object/public/lms-media/{saved}',
+        )
+
+        # Delete calls Supabase DELETE endpoint
+        with patch('LMS.storage.urllib.request.urlopen', side_effect=fake_urlopen):
+            storage.delete(saved)
+        self.assertEqual(captured['method'], 'DELETE')
+        self.assertEqual(captured['url'], 'https://demo.supabase.co/storage/v1/object/lms-media')

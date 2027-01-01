@@ -1278,14 +1278,16 @@ class TrainerCurrentOrListView(APIView):
 
             filename = f"trainer_photos/trainer_{trainer.id}_{uuid.uuid4().hex[:12]}{ext}"
             saved_path = default_storage.save(filename, uploaded_photo)
-            media_url = f"{django_settings.MEDIA_URL.rstrip('/')}/{saved_path.lstrip('/')}"
-            abs_url = request.build_absolute_uri(media_url)
-            forwarded_proto = (request.META.get('HTTP_X_FORWARDED_PROTO') or '').split(',')[0].strip().lower()
-            if forwarded_proto == 'https' and abs_url.startswith('http://'):
-                abs_url = 'https://' + abs_url[len('http://'):]
-            if len(abs_url) > 255:
-                abs_url = media_url
-            trainer.photo_url = abs_url
+            storage_url = default_storage.url(saved_path)
+            if storage_url.startswith('http://') or storage_url.startswith('https://'):
+                photo_final_url = storage_url
+            else:
+                abs_url = request.build_absolute_uri(storage_url)
+                forwarded_proto = (request.META.get('HTTP_X_FORWARDED_PROTO') or '').split(',')[0].strip().lower()
+                if forwarded_proto == 'https' and abs_url.startswith('http://'):
+                    abs_url = 'https://' + abs_url[len('http://'):]
+                photo_final_url = abs_url if len(abs_url) <= 255 else storage_url
+            trainer.photo_url = photo_final_url
             trainer_fields_to_save.append('photo_url')
         else:
             photo_key = 'photo_url' if 'photo_url' in data else ('photo' if 'photo' in data else None)
