@@ -191,15 +191,27 @@ export default function Students() {
       track: trimmedTrack || 'Full Stack Track',
       trainer_id: formData.trainer_id ? Number(formData.trainer_id) : null,
       trainer_name: selectedTrainer?.full_name || selectedTrainer?.name || 'Faculty',
-      status: isTrainer ? 'pending' : 'active',
+      status: isTrainer ? 'pending_verification' : 'active',
       initials: trimmedName.slice(0, 2).toUpperCase(),
       attendance: { today_status: 'unmarked', percentage: 0.0, present_count: 0, total_sessions: 0 },
       progress_percent: 0,
       _optimistic: true,
     };
 
-    // Close modal & update UI immediately for instant UX
+    const prevStudents = students;
+    const prevCache = queryClient.getQueryData(['students']);
+    const patchCacheList = (updater) => {
+      queryClient.setQueryData(['students'], (old) => {
+        const list = Array.isArray(old) ? old : old?.results;
+        if (!Array.isArray(list)) return old;
+        const next = updater(list);
+        return Array.isArray(old) ? next : { ...old, results: next };
+      });
+    };
+
+    // Close modal & update UI + cache immediately for instant UX
     setStudents((prev) => [optimisticStudent, ...prev]);
+    patchCacheList((list) => [optimisticStudent, ...list]);
     setShowAddModal(false);
     setFormData({
       name: '',
@@ -222,10 +234,15 @@ export default function Students() {
       });
       if (created && created.id) {
         setStudents((prev) => prev.map((s) => (s.id === tempId ? created : s)));
+        patchCacheList((list) => list.map((s) => (s.id === tempId ? created : s)));
       }
+      queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-trainers'] });
       loadStudents();
     } catch (err) {
-      setStudents((prev) => prev.filter((s) => s.id !== tempId));
+      setStudents(prevStudents);
+      queryClient.setQueryData(['students'], prevCache);
       alert(err.message || 'Failed to enroll student');
     }
   };
@@ -240,17 +257,35 @@ export default function Students() {
       confirmLabel: isReject ? 'Reject Enrollment' : 'Verify & Enroll',
       tone: isReject ? 'danger' : 'success',
       onConfirm: async () => {
+        const prevStudents = students;
+        const prevCache = queryClient.getQueryData(['students']);
+        const updateList = (list) =>
+          isReject
+            ? list.filter((s) => s.id !== studentId)
+            : list.map((s) => (s.id === studentId ? { ...s, status: 'active' } : s));
+
+        // Update UI & cache immediately without waiting for network
+        setConfirmDialog(null);
+        setStudents((prev) => updateList(prev));
+        queryClient.setQueryData(['students'], (old) => {
+          const list = Array.isArray(old) ? old : old?.results;
+          if (!Array.isArray(list)) return old;
+          const next = updateList(list);
+          return Array.isArray(old) ? next : { ...old, results: next };
+        });
+
         try {
-          const res = await fetchWithAuth(`/api/students/${studentId}/verify/`, {
+          await fetchWithAuth(`/api/students/${studentId}/verify/`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action }),
           });
-          setConfirmDialog(null);
-          alert(res.message || 'Action completed successfully.');
+          queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
           loadStudents();
         } catch (err) {
-          setConfirmDialog(null);
+          setStudents(prevStudents);
+          queryClient.setQueryData(['students'], prevCache);
           alert(err.message || 'Failed to update student verification status');
         }
       },
@@ -264,16 +299,30 @@ export default function Students() {
       confirmLabel: 'Close Course',
       tone: 'danger',
       onConfirm: async () => {
+        const prevStudents = students;
+        const prevCache = queryClient.getQueryData(['students']);
+        const updateList = (list) =>
+          list.map((s) => (s.id === studentId ? { ...s, status: 'blacklisted' } : s));
+
+        setConfirmDialog(null);
+        setStudents((prev) => updateList(prev));
+        queryClient.setQueryData(['students'], (old) => {
+          const list = Array.isArray(old) ? old : old?.results;
+          if (!Array.isArray(list)) return old;
+          const next = updateList(list);
+          return Array.isArray(old) ? next : { ...old, results: next };
+        });
+
         try {
           await fetchWithAuth(`/api/students/${studentId}/status/`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ status: 'blacklisted' }),
           });
-          setConfirmDialog(null);
           loadStudents();
         } catch (err) {
-          setConfirmDialog(null);
+          setStudents(prevStudents);
+          queryClient.setQueryData(['students'], prevCache);
           alert(err.message || 'Failed to blacklist student');
         }
       },
@@ -287,14 +336,29 @@ export default function Students() {
       confirmLabel: 'Remove Student',
       tone: 'danger',
       onConfirm: async () => {
+        const prevStudents = students;
+        const prevCache = queryClient.getQueryData(['students']);
+        const updateList = (list) => list.filter((s) => s.id !== studentId);
+
+        setConfirmDialog(null);
+        setStudents((prev) => updateList(prev));
+        queryClient.setQueryData(['students'], (old) => {
+          const list = Array.isArray(old) ? old : old?.results;
+          if (!Array.isArray(list)) return old;
+          const next = updateList(list);
+          return Array.isArray(old) ? next : { ...old, results: next };
+        });
+
         try {
           await fetchWithAuth(`/api/students/${studentId}/`, {
             method: 'DELETE',
           });
-          setConfirmDialog(null);
+          queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
           loadStudents();
         } catch (err) {
-          setConfirmDialog(null);
+          setStudents(prevStudents);
+          queryClient.setQueryData(['students'], prevCache);
           alert(err.message || 'Failed to remove student');
         }
       },
