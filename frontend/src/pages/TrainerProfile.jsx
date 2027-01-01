@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   User,
@@ -6,7 +6,8 @@ import {
   Phone,
   Briefcase,
   Award,
-  Image as ImageIcon,
+  Upload,
+  Trash2,
   Lock,
   Eye,
   EyeOff,
@@ -19,6 +20,8 @@ import {
   Calendar,
   Building2,
   IdCard,
+  X,
+  KeyRound,
 } from 'lucide-react';
 import Layout from '../components/Layout';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -28,6 +31,7 @@ import { useAuth } from '../context/AuthContext';
 export default function TrainerProfile() {
   const { user, updateUser } = useAuth();
   const queryClient = useQueryClient();
+  const fileInputRef = useRef(null);
 
   const [form, setForm] = useState({
     full_name: '',
@@ -37,10 +41,13 @@ export default function TrainerProfile() {
     experience: '',
     photo_url: '',
   });
+  const [selectedPhotoFile, setSelectedPhotoFile] = useState(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState({ type: '', text: '' });
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
+  const [showPwModal, setShowPwModal] = useState(false);
   const [pwForm, setPwForm] = useState({
     old_password: '',
     new_password: '',
@@ -73,13 +80,80 @@ export default function TrainerProfile() {
           : '',
       photo_url: profile.photo || '',
     });
+    setSelectedPhotoFile(null);
+    setLocalPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
     setAvatarLoadError(false);
   }, [profile]);
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    };
+  }, [localPreviewUrl]);
+
+  useEffect(() => {
+    if (!showPwModal) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !savingPw) setShowPwModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPwModal, savingPw]);
 
   const handleFieldChange = (field) => (e) => {
     const value = e.target.value;
     setForm((prev) => ({ ...prev, [field]: value }));
-    if (field === 'photo_url') setAvatarLoadError(false);
+    if (field === 'photo_url') {
+      setAvatarLoadError(false);
+      if (selectedPhotoFile) {
+        setSelectedPhotoFile(null);
+        if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+        setLocalPreviewUrl('');
+      }
+    }
+    if (profileFeedback.text) setProfileFeedback({ type: '', text: '' });
+  };
+
+  const handlePhotoFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) {
+      setProfileFeedback({
+        type: 'error',
+        text: 'Please choose a JPG, PNG, WEBP, or GIF image.',
+      });
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setProfileFeedback({
+        type: 'error',
+        text: 'Image size must be 2 MB or smaller.',
+      });
+      e.target.value = '';
+      return;
+    }
+
+    if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    const preview = URL.createObjectURL(file);
+    setSelectedPhotoFile(file);
+    setLocalPreviewUrl(preview);
+    setAvatarLoadError(false);
+    setProfileFeedback({ type: '', text: '' });
+  };
+
+  const handleRemovePhoto = () => {
+    if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    setLocalPreviewUrl('');
+    setSelectedPhotoFile(null);
+    setForm((prev) => ({ ...prev, photo_url: '' }));
+    setAvatarLoadError(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (profileFeedback.text) setProfileFeedback({ type: '', text: '' });
   };
 
@@ -95,28 +169,49 @@ export default function TrainerProfile() {
     setProfileFeedback({ type: '', text: '' });
 
     try {
-      const payload = {
-        name: cleanedName,
-        email: form.email.trim(),
-        phone: form.phone.trim(),
-        designation: form.designation.trim(),
-        experience: form.experience.trim() === '' ? null : form.experience.trim(),
-        photo_url: form.photo_url.trim(),
-      };
+      let updated;
+      if (selectedPhotoFile) {
+        const fd = new FormData();
+        fd.append('name', cleanedName);
+        fd.append('email', form.email.trim());
+        fd.append('phone', form.phone.trim());
+        fd.append('designation', form.designation.trim());
+        fd.append('experience', form.experience.trim());
+        fd.append('photo', selectedPhotoFile);
 
-      const updated = await fetchWithAuth('/api/trainer/profile/', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+        updated = await fetchWithAuth('/api/trainer/profile/', {
+          method: 'PATCH',
+          body: fd,
+        });
+      } else {
+        const payload = {
+          name: cleanedName,
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          designation: form.designation.trim(),
+          experience: form.experience.trim() === '' ? null : form.experience.trim(),
+          photo_url: form.photo_url.trim(),
+        };
+
+        updated = await fetchWithAuth('/api/trainer/profile/', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
 
       queryClient.setQueryData(['trainer-profile'], updated);
       queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
 
+      setSelectedPhotoFile(null);
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+      setLocalPreviewUrl('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+
       updateUser({
         first_name: updated.first_name ?? cleanedName.split(' ')[0],
         last_name: updated.last_name ?? cleanedName.split(' ').slice(1).join(' '),
-        email: updated.email ?? payload.email,
+        email: updated.email ?? form.email.trim(),
       });
 
       setProfileFeedback({
@@ -131,6 +226,18 @@ export default function TrainerProfile() {
     } finally {
       setSavingProfile(false);
     }
+  };
+
+  const openPwModal = () => {
+    setPwForm({ old_password: '', new_password: '', confirm_password: '' });
+    setShowPw({ old: false, next: false, confirm: false });
+    setPwFeedback({ type: '', text: '' });
+    setShowPwModal(true);
+  };
+
+  const closePwModal = () => {
+    if (savingPw) return;
+    setShowPwModal(false);
   };
 
   const handleChangePassword = async (e) => {
@@ -171,6 +278,9 @@ export default function TrainerProfile() {
         type: 'success',
         text: 'Password changed successfully.',
       });
+      setTimeout(() => {
+        setShowPwModal(false);
+      }, 900);
     } catch (err) {
       setPwFeedback({
         type: 'error',
@@ -208,7 +318,7 @@ export default function TrainerProfile() {
     nameParts.length > 0
       ? (nameParts[0][0] + (nameParts.length > 1 ? nameParts[nameParts.length - 1][0] : '')).toUpperCase()
       : profile.initials || 'TR';
-  const previewPhoto = form.photo_url.trim();
+  const previewPhoto = localPreviewUrl || form.photo_url.trim();
   const showAvatarImg = Boolean(previewPhoto) && !avatarLoadError;
   const handledDomains = Array.isArray(profile.handled_domains) ? profile.handled_domains : [];
 
@@ -337,13 +447,7 @@ export default function TrainerProfile() {
             </div>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             {[
               { icon: Users, label: 'Students', value: profile.students_count ?? 0 },
               { icon: ClipboardList, label: 'Open Tasks', value: profile.open_tasks_count ?? 0 },
@@ -401,7 +505,7 @@ export default function TrainerProfile() {
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--ink)' }}>
               Edit Profile Details
             </h2>
-            <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mute)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--muted)' }}>
               Update your contact details, designation, experience, and profile photo.
             </p>
           </div>
@@ -418,9 +522,100 @@ export default function TrainerProfile() {
           )}
 
           <form onSubmit={handleSaveProfile} autoComplete="off">
+            {/* Profile Image Upload */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 16,
+                flexWrap: 'wrap',
+                padding: 14,
+                borderRadius: 14,
+                background: 'var(--surface-2)',
+                border: '1px solid var(--line)',
+                marginBottom: 16,
+              }}
+            >
+              {showAvatarImg ? (
+                <img
+                  src={previewPhoto}
+                  alt={displayName}
+                  onError={() => setAvatarLoadError(true)}
+                  style={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: '50%',
+                    objectFit: 'cover',
+                    border: '2px solid #fff',
+                    boxShadow: '0 4px 12px rgba(91,63,224,.18)',
+                    flex: 'none',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: '50%',
+                    display: 'grid',
+                    placeItems: 'center',
+                    fontSize: 20,
+                    fontWeight: 800,
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    flex: 'none',
+                  }}
+                >
+                  {computedInitials}
+                </div>
+              )}
+
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+                  Profile Photo
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                  JPG, PNG, WEBP, or GIF · Max 2 MB
+                  {selectedPhotoFile ? ` · Selected: ${selectedPhotoFile.name}` : ''}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  ref={fileInputRef}
+                  id="tp-photo-file"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={handlePhotoFileChange}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  style={{ padding: '8px 14px', fontSize: 12.5 }}
+                >
+                  <Upload size={14} />
+                  Upload Photo
+                </button>
+                {(previewPhoto || selectedPhotoFile) && (
+                  <button
+                    type="button"
+                    className="btn-action btn-action-danger-ghost"
+                    onClick={handleRemovePhoto}
+                    title="Remove photo"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, borderRadius: 999 }}
+                  >
+                    <Trash2 size={13} />
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div style={{ marginBottom: 14 }}>
               <label htmlFor="tp-name" style={labelStyle}>
-                <User size={14} color="var(--v)" /> Full Name
+                <User size={14} style={{ color: 'var(--accent)' }} /> Full Name
               </label>
               <input
                 id="tp-name"
@@ -444,7 +639,7 @@ export default function TrainerProfile() {
             >
               <div>
                 <label htmlFor="tp-email" style={labelStyle}>
-                  <Mail size={14} color="var(--v)" /> Email Address
+                  <Mail size={14} style={{ color: 'var(--accent)' }} /> Email Address
                 </label>
                 <input
                   id="tp-email"
@@ -458,7 +653,7 @@ export default function TrainerProfile() {
 
               <div>
                 <label htmlFor="tp-phone" style={labelStyle}>
-                  <Phone size={14} color="var(--v)" /> Phone Number
+                  <Phone size={14} style={{ color: 'var(--accent)' }} /> Phone Number
                 </label>
                 <input
                   id="tp-phone"
@@ -477,12 +672,12 @@ export default function TrainerProfile() {
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
                 gap: 14,
-                marginBottom: 14,
+                marginBottom: 20,
               }}
             >
               <div>
                 <label htmlFor="tp-designation" style={labelStyle}>
-                  <Briefcase size={14} color="var(--v)" /> Designation
+                  <Briefcase size={14} style={{ color: 'var(--accent)' }} /> Designation
                 </label>
                 <input
                   id="tp-designation"
@@ -497,7 +692,7 @@ export default function TrainerProfile() {
 
               <div>
                 <label htmlFor="tp-experience" style={labelStyle}>
-                  <Award size={14} color="var(--v)" /> Experience (Years)
+                  <Award size={14} style={{ color: 'var(--accent)' }} /> Experience (Years)
                 </label>
                 <input
                   id="tp-experience"
@@ -513,43 +708,17 @@ export default function TrainerProfile() {
               </div>
             </div>
 
-            <div style={{ marginBottom: 20 }}>
-              <label htmlFor="tp-photo" style={labelStyle}>
-                <ImageIcon size={14} color="var(--v)" /> Profile Photo URL (Optional)
-              </label>
-              <input
-                id="tp-photo"
-                type="text"
-                maxLength={255}
-                value={form.photo_url}
-                onChange={handleFieldChange('photo_url')}
-                placeholder="https://example.com/photo.jpg"
-                style={inputStyle}
-              />
-              {avatarLoadError && previewPhoto && (
-                <small style={{ display: 'block', marginTop: 5, color: '#d97706', fontSize: 12 }}>
-                  Could not load preview from this URL — your initials will be shown instead.
-                </small>
-              )}
-            </div>
-
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="submit"
                 className="btn"
                 disabled={savingProfile}
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '11px 22px',
-                  borderRadius: 999,
-                  background: 'var(--v)',
-                  color: '#fff',
-                  border: 'none',
+                  background: 'linear-gradient(135deg, #8b5cf6, #5b3fe0)',
+                  color: '#ffffff',
+                  padding: '11px 24px',
+                  fontSize: 13.5,
                   fontWeight: 700,
-                  cursor: savingProfile ? 'not-allowed' : 'pointer',
-                  opacity: savingProfile ? 0.72 : 1,
                 }}
               >
                 <Save size={15} />
@@ -559,14 +728,14 @@ export default function TrainerProfile() {
           </form>
         </section>
 
-        {/* Right Column: Account Info + Change Password */}
+        {/* Right Column: Workspace Info + Security Button */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {/* Read-only Work Info */}
           <section className="card" style={{ padding: 24 }}>
             <h2 style={{ margin: '0 0 4px', fontSize: 18, fontWeight: 800, color: 'var(--ink)' }}>
               Workspace Information
             </h2>
-            <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--mute)' }}>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--muted)' }}>
               Managed by your institute administrator.
             </p>
 
@@ -586,7 +755,7 @@ export default function TrainerProfile() {
                     gap: 12,
                     padding: '10px 13px',
                     borderRadius: 12,
-                    background: '#fafaff',
+                    background: 'var(--surface-2)',
                     border: '1px solid var(--line)',
                   }}
                 >
@@ -597,10 +766,10 @@ export default function TrainerProfile() {
                       gap: 7,
                       fontSize: 12.5,
                       fontWeight: 600,
-                      color: 'var(--mute)',
+                      color: 'var(--muted)',
                     }}
                   >
-                    <item.icon size={14} color="var(--v)" />
+                    <item.icon size={14} style={{ color: 'var(--accent)' }} />
                     {item.label}
                   </span>
                   <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
@@ -613,7 +782,7 @@ export default function TrainerProfile() {
                 style={{
                   padding: '12px 13px',
                   borderRadius: 12,
-                  background: '#fafaff',
+                  background: 'var(--surface-2)',
                   border: '1px solid var(--line)',
                 }}
               >
@@ -624,11 +793,11 @@ export default function TrainerProfile() {
                     gap: 7,
                     fontSize: 12.5,
                     fontWeight: 600,
-                    color: 'var(--mute)',
+                    color: 'var(--muted)',
                     marginBottom: 8,
                   }}
                 >
-                  <BookOpen size={14} color="var(--v)" />
+                  <BookOpen size={14} style={{ color: 'var(--accent)' }} />
                   Assigned Courses / Domains
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
@@ -641,15 +810,24 @@ export default function TrainerProfile() {
                           borderRadius: 999,
                           fontSize: 12,
                           fontWeight: 700,
-                          background: 'var(--tint)',
-                          color: 'var(--v)',
+                          background: 'var(--accent-soft)',
+                          color: 'var(--accent)',
                         }}
                       >
                         {d.name}
                       </span>
                     ))
                   ) : (
-                    <span style={{ fontSize: 13, color: 'var(--mute)' }}>
+                    <span
+                      style={{
+                        padding: '5px 11px',
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }}
+                    >
                       {profile.domain_name || 'General'}
                     </span>
                   )}
@@ -658,15 +836,124 @@ export default function TrainerProfile() {
             </div>
           </section>
 
-          {/* Change Password */}
+          {/* Compact Security Card with Change Password Button */}
           <section className="card" style={{ padding: 24 }}>
-            <div style={{ marginBottom: 16 }}>
-              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--ink)' }}>
-                Change Password
-              </h2>
-              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--mute)' }}>
-                Keep your trainer account secure with a strong password.
-              </p>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 14,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 14,
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flex: 'none',
+                  }}
+                >
+                  <KeyRound size={20} />
+                </div>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: 'var(--ink)' }}>
+                    Password & Security
+                  </h2>
+                  <p style={{ margin: '3px 0 0', fontSize: 12.5, color: 'var(--muted)' }}>
+                    Update your login password anytime.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={openPwModal}
+                style={{ padding: '10px 18px', fontSize: 13 }}
+              >
+                <Lock size={14} />
+                Change your password
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Change Password Modal */}
+      {showPwModal && (
+        <div
+          className="overlay"
+          onClick={closePwModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pw-modal-title"
+          style={{ display: 'grid', placeItems: 'center', padding: 16 }}
+        >
+          <div
+            className="card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 440,
+              padding: 26,
+              position: 'relative',
+              background: '#fff',
+              boxShadow: '0 24px 60px -20px rgba(20, 22, 58, 0.35)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={closePwModal}
+              aria-label="Close modal"
+              disabled={savingPw}
+              style={{
+                position: 'absolute',
+                top: 16,
+                right: 16,
+                width: 34,
+                height: 34,
+                borderRadius: '50%',
+                border: '1px solid var(--line)',
+                background: '#fff',
+                color: 'var(--muted)',
+                display: 'grid',
+                placeItems: 'center',
+                cursor: savingPw ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <X size={16} />
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 12,
+                  background: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flex: 'none',
+                }}
+              >
+                <Lock size={18} />
+              </div>
+              <div>
+                <h2 id="pw-modal-title" style={{ margin: 0, fontSize: 19, fontWeight: 800, color: 'var(--ink)' }}>
+                  Change Password
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12.5, color: 'var(--muted)' }}>
+                  Enter your current password and pick a new one.
+                </p>
+              </div>
             </div>
 
             {pwFeedback.text && (
@@ -707,9 +994,9 @@ export default function TrainerProfile() {
                   autoComplete: 'new-password',
                 },
               ].map((field) => (
-                <div key={field.id} style={{ marginBottom: 13 }}>
+                <div key={field.id} style={{ marginBottom: 14 }}>
                   <label htmlFor={field.id} style={labelStyle}>
-                    <Lock size={14} color="var(--v)" /> {field.label}
+                    <Lock size={13} style={{ color: 'var(--accent)' }} /> {field.label}
                   </label>
                   <div style={{ position: 'relative' }}>
                     <input
@@ -726,7 +1013,6 @@ export default function TrainerProfile() {
                     />
                     <button
                       type="button"
-                      className="pw-eye"
                       onClick={() =>
                         setShowPw((prev) => ({ ...prev, [field.toggleKey]: !prev[field.toggleKey] }))
                       }
@@ -738,7 +1024,7 @@ export default function TrainerProfile() {
                         transform: 'translateY(-50%)',
                         border: 'none',
                         background: 'none',
-                        color: 'var(--mute)',
+                        color: 'var(--muted)',
                         cursor: 'pointer',
                         display: 'grid',
                         placeItems: 'center',
@@ -753,23 +1039,22 @@ export default function TrainerProfile() {
                 </div>
               ))}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={closePwModal}
+                  disabled={savingPw}
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
                   className="btn"
                   disabled={savingPw}
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '10px 20px',
-                    borderRadius: 999,
-                    background: 'var(--tint)',
-                    color: 'var(--v)',
-                    border: 'none',
-                    fontWeight: 700,
-                    cursor: savingPw ? 'not-allowed' : 'pointer',
-                    opacity: savingPw ? 0.72 : 1,
+                    background: 'linear-gradient(135deg, #8b5cf6, #5b3fe0)',
+                    color: '#ffffff',
                   }}
                 >
                   <Lock size={14} />
@@ -777,9 +1062,9 @@ export default function TrainerProfile() {
                 </button>
               </div>
             </form>
-          </section>
+          </div>
         </div>
-      </div>
+      )}
     </Layout>
   );
 }

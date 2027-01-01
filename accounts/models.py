@@ -420,7 +420,10 @@ class Trainer(models.Model):
 
     @property
     def experience(self):
-        return int(self.experience_years) if self.experience_years else None
+        if self.experience_years is None:
+            return None
+        val = float(self.experience_years)
+        return int(val) if val.is_integer() else round(val, 1)
 
     @experience.setter
     def experience(self, val):

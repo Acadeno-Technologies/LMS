@@ -450,6 +450,13 @@ class AdminPortalAPITests(TestCase):
         self.assertEqual(patch_res.data['email'], 'cloud.updated@test.com')
         self.assertEqual(patch_res.data['phone'], '9988776655')
         self.assertEqual(patch_res.data['designation'], 'Lead DevOps Mentor')
+        self.assertEqual(patch_res.data['experience'], 5.5)
+        self.assertEqual(patch_res.data['photo'], 'https://example.com/trainer.png')
+
+        # Ensure 0 years is preserved as 0 (not turned into None)
+        zero_res = self.client.patch('/api/trainer/profile/', {'experience': 0}, format='json')
+        self.assertEqual(zero_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(zero_res.data['experience'], 0)
 
         self.trainer.refresh_from_db()
         self.trainer_user.refresh_from_db()
@@ -482,6 +489,30 @@ class AdminPortalAPITests(TestCase):
             self.client.patch('/api/trainer/profile/', {'photo_url': 'javascript:alert(1)'}, format='json').status_code,
             status.HTTP_400_BAD_REQUEST,
         )
+
+        # Multipart image upload support
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        tiny_png = (
+            b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+            b'\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc`\x00\x00'
+            b'\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82'
+        )
+        img_file = SimpleUploadedFile('avatar.png', tiny_png, content_type='image/png')
+        upload_res = self.client.patch(
+            '/api/trainer/profile/',
+            {'photo': img_file},
+            format='multipart',
+        )
+        self.assertEqual(upload_res.status_code, status.HTTP_200_OK)
+        self.assertIn('/media/trainer_photos/', upload_res.data['photo'])
+
+        bad_file = SimpleUploadedFile('note.txt', b'not an image', content_type='text/plain')
+        bad_upload_res = self.client.patch(
+            '/api/trainer/profile/',
+            {'photo': bad_file},
+            format='multipart',
+        )
+        self.assertEqual(bad_upload_res.status_code, status.HTTP_400_BAD_REQUEST)
 
         # Password change via existing authenticated endpoint
         pw_res = self.client.post('/api/admin/change-password/', {

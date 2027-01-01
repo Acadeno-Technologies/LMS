@@ -116,7 +116,17 @@ export async function fetchWithAuth(endpoint, options = {}) {
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
-    throw new Error(err.detail || err.error || 'Request failed');
+    let msg = err.detail || err.error;
+    if (!msg && err && typeof err === 'object') {
+      const firstKey = Object.keys(err)[0];
+      const firstVal = firstKey ? err[firstKey] : null;
+      if (Array.isArray(firstVal) && firstVal[0]) {
+        msg = String(firstVal[0]);
+      } else if (typeof firstVal === 'string' && firstVal) {
+        msg = firstVal;
+      }
+    }
+    throw new Error(msg || 'Request failed');
   }
 
   const data = await response.json();
