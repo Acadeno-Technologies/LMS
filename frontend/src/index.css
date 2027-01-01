@@ -538,7 +538,7 @@ body {
 }
 
 .view-enter {
-  animation: viewSplashEnter 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewSplashEnter 0.44s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes viewSplashEnter {
@@ -548,7 +548,7 @@ body {
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
@@ -1584,23 +1584,28 @@ body {
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(18, 10, 36, 0.55);
+  background: rgba(20, 22, 58, 0.38);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
-  padding: 16px;
+  z-index: 2500;
+  padding: 20px;
+  animation: acDlgFade 0.18s ease-out both;
 }
 
 .sheet {
   background: var(--surface);
-  border-radius: 22px;
-  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 26px;
   width: 100%;
   max-width: 480px;
   max-height: 90vh;
-  overflow: auto;
-  box-shadow: var(--shadow);
+  overflow-y: auto;
+  box-shadow: 0 28px 64px -20px rgba(20, 22, 58, 0.38), 0 10px 24px -12px rgba(91, 63, 224, 0.25);
+  animation: acDlgPop 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .sheet h2 {
@@ -3499,7 +3504,7 @@ select.inp:focus,
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
