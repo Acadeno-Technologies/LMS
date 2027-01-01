@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Layout from '../components/Layout';
 import LoadingSpinner from '../components/LoadingSpinner';
-import { Edit3, BookOpen, Mail, Phone, UserCheck, Calendar, Globe, Code2, FileText, Trash2, Plus, ShieldCheck, ClipboardList } from 'lucide-react';
+import { Edit3, BookOpen, Mail, Phone, UserCheck, Calendar, Globe, Code2, FileText, Trash2, Plus, ShieldCheck, ClipboardList, Upload } from 'lucide-react';
 
 import AttendanceDonutChart from '../components/AttendanceDonutChart';
 import { fetchWithAuth, getCachedData } from '../api';
@@ -114,8 +114,10 @@ export default function StudentDetail() {
     placement_status: '',
     photo_url: '',
     linkedin_url: '',
+    github_url: '',
     portfolio_url: '',
     resume_url: '',
+    resume_file: null,
   });
   const [saving, setSaving] = useState(false);
 
@@ -404,8 +406,10 @@ export default function StudentDetail() {
       placement_status: queriedStudent.placement_status || 'in_training',
       photo_url: queriedStudent.photo_url || '',
       linkedin_url: queriedStudent.linkedin_url || '',
+      github_url: queriedStudent.github_url || '',
       portfolio_url: queriedStudent.portfolio_url || '',
       resume_url: queriedStudent.resume_url || '',
+      resume_file: null,
     });
   }, [queriedStudent]);
 
@@ -763,11 +767,13 @@ export default function StudentDetail() {
     e.preventDefault();
     let photoUrl = '';
     let linkedinUrl = '';
+    let githubUrl = '';
     let portfolioUrl = '';
     let resumeUrl = '';
     try {
       photoUrl = normalizeExternalUrl(editForm.photo_url);
       linkedinUrl = normalizeExternalUrl(editForm.linkedin_url);
+      githubUrl = normalizeExternalUrl(editForm.github_url);
       portfolioUrl = normalizeExternalUrl(editForm.portfolio_url);
       resumeUrl = normalizeExternalUrl(editForm.resume_url);
     } catch (urlErr) {
@@ -777,22 +783,45 @@ export default function StudentDetail() {
 
     setSaving(true);
     try {
-      await fetchWithAuth(`/api/students/${id}/`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: editForm.name.trim(),
-          email: editForm.email.trim(),
-          phone: editForm.phone.trim(),
-          track: editForm.track.trim(),
-          status: editForm.status,
-          placement_status: editForm.placement_status,
-          photo_url: photoUrl,
-          linkedin_url: linkedinUrl,
-          portfolio_url: portfolioUrl,
-          resume_url: resumeUrl,
-        }),
-      });
+      const fields = {
+        name: editForm.name.trim(),
+        email: editForm.email.trim(),
+        phone: editForm.phone.trim(),
+        track: editForm.track.trim(),
+        status: editForm.status,
+        placement_status: editForm.placement_status,
+        photo_url: photoUrl,
+        linkedin_url: linkedinUrl,
+        github_url: githubUrl,
+        portfolio_url: portfolioUrl,
+        resume_url: resumeUrl,
+      };
+
+      let updated;
+      if (editForm.resume_file) {
+        const formData = new FormData();
+        Object.entries(fields).forEach(([key, val]) => {
+          formData.append(key, val);
+        });
+        formData.append('resume_file', editForm.resume_file);
+        updated = await fetchWithAuth(`/api/students/${id}/`, {
+          method: 'PATCH',
+          body: formData,
+        });
+      } else {
+        updated = await fetchWithAuth(`/api/students/${id}/`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fields),
+        });
+      }
+
+      if (updated && updated.id) {
+        setStudent(updated);
+        queryClient.setQueryData(['student', String(id)], updated);
+      }
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      setEditForm((prev) => ({ ...prev, resume_file: null }));
       alert('Student profile updated successfully!');
       setShowEditModal(false);
       loadStudentDetail();
@@ -2534,47 +2563,194 @@ export default function StudentDetail() {
         {/* TAB CONTENT: 3. ACADEMIC & BATCH DETAILS */}
 
         {activeTab === 'academic' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-            {/* ENROLLMENT SPECIFICATION */}
-            <div style={{ background: 'var(--surface)', padding: 24, borderRadius: 16, border: '1px solid var(--line)' }}>
-              <h2 style={{ fontSize: 16, marginBottom: 16, color: 'var(--ink)' }}>Curriculum & Program</h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
-                  <span style={{ color: 'var(--muted)' }}>Enrolled Program:</span>
-                  <b>{student.course_name || 'General Program'}</b>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 20 }}>
+              {/* ENROLLMENT SPECIFICATION */}
+              <div style={{ background: 'var(--surface)', padding: 24, borderRadius: 16, border: '1px solid var(--line)' }}>
+                <h2 style={{ fontSize: 16, marginBottom: 16, color: 'var(--ink)' }}>Curriculum & Program</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
+                    <span style={{ color: 'var(--muted)' }}>Enrolled Program:</span>
+                    <b>{student.course_name || 'General Program'}</b>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
+                    <span style={{ color: 'var(--muted)' }}>Specialization Track:</span>
+                    <b>{student.track || 'Full Stack Track'}</b>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
+                    <span style={{ color: 'var(--muted)' }}>Course Duration:</span>
+                    <b>{student.course_duration || '6 Months'}</b>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
+                    <span style={{ color: 'var(--muted)' }}>Assigned Trainer:</span>
+                    <b style={{ color: 'var(--accent)' }}>{student.trainer_name || 'Unassigned'}</b>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--muted)' }}>Enrolled Date:</span>
+                    <b>{student.joined_on || '—'}</b>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
-                  <span style={{ color: 'var(--muted)' }}>Specialization Track:</span>
-                  <b>{student.track || 'Full Stack Track'}</b>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
-                  <span style={{ color: 'var(--muted)' }}>Course Duration:</span>
-                  <b>{student.course_duration || '6 Months'}</b>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
-                  <span style={{ color: 'var(--muted)' }}>Assigned Trainer:</span>
-                  <b style={{ color: 'var(--accent)' }}>{student.trainer_name || 'Unassigned'}</b>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--muted)' }}>Enrolled Date:</span>
-                  <b>{student.joined_on || '—'}</b>
+              </div>
+
+              {/* SYLLABUS COMPLETION */}
+              <div style={{ background: 'var(--surface)', padding: 24, borderRadius: 16, border: '1px solid var(--line)' }}>
+                <h2 style={{ fontSize: 16, marginBottom: 16, color: 'var(--ink)' }}>Milestones & Syllabus Progress</h2>
+                <div style={{ textAlign: 'center', padding: '20px 0' }}>
+                  <div style={{ fontSize: 48, fontWeight: 700, color: 'var(--accent)', fontFamily: 'var(--f-display)' }}>
+                    {modules.length > 0 ? Math.round((modules.filter((m) => m.is_done).length / modules.length) * 100) : 0}%
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 4 }}>
+                    {modules.filter((m) => m.is_done).length} of {modules.length} modules completed
+                  </div>
+                  <div style={{ width: '80%', height: 8, background: 'var(--surface-2)', borderRadius: 4, margin: '16px auto 0', overflow: 'hidden' }}>
+                    <div style={{ width: `${modules.length > 0 ? Math.min(Math.round((modules.filter((m) => m.is_done).length / modules.length) * 100), 100) : 0}%`, height: '100%', background: 'var(--accent)' }} />
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* SYLLABUS COMPLETION */}
+            {/* RESUME & DEVELOPER PROFILE LINKS */}
             <div style={{ background: 'var(--surface)', padding: 24, borderRadius: 16, border: '1px solid var(--line)' }}>
-              <h2 style={{ fontSize: 16, marginBottom: 16, color: 'var(--ink)' }}>Milestones & Syllabus Progress</h2>
-              <div style={{ textAlign: 'center', padding: '20px 0' }}>
-                <div style={{ fontSize: 48, fontWeight: 700, color: 'var(--accent)', fontFamily: 'var(--f-display)' }}>
-                  {modules.length > 0 ? Math.round((modules.filter((m) => m.is_done).length / modules.length) * 100) : 0}%
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+                <div>
+                  <h2 style={{ fontSize: 16, margin: 0, color: 'var(--ink)' }}>Resume & Profile Links</h2>
+                  <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: '3px 0 0' }}>
+                    Uploaded resume document and external professional links.
+                  </p>
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 4 }}>
-                  {modules.filter((m) => m.is_done).length} of {modules.length} modules completed
-                </div>
-                <div style={{ width: '80%', height: 8, background: 'var(--surface-2)', borderRadius: 4, margin: '16px auto 0', overflow: 'hidden' }}>
-                  <div style={{ width: `${modules.length > 0 ? Math.min(Math.round((modules.filter((m) => m.is_done).length / modules.length) * 100), 100) : 0}%`, height: '100%', background: 'var(--accent)' }} />
-                </div>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => setShowEditModal(true)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <Edit3 size={14} /> Edit Links
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 14 }}>
+                {[
+                  {
+                    label: 'Resume / CV',
+                    url: student.resume_file || student.resume_url || student.resume || '',
+                    icon: FileText,
+                    actionText: 'Open Resume ↗',
+                    emptyText: 'No resume uploaded',
+                    bg: 'var(--accent-soft)',
+                    fg: 'var(--accent)',
+                  },
+                  {
+                    label: 'LinkedIn Profile',
+                    url: student.linkedin_url || '',
+                    icon: Globe,
+                    actionText: 'Open LinkedIn ↗',
+                    emptyText: 'Not added',
+                    bg: '#e0f2fe',
+                    fg: '#0369a1',
+                  },
+                  {
+                    label: 'GitHub Profile',
+                    url: student.github_url || '',
+                    icon: Code2,
+                    actionText: 'Open GitHub ↗',
+                    emptyText: 'Not added',
+                    bg: '#f3f4f6',
+                    fg: '#111827',
+                  },
+                  {
+                    label: 'Portfolio Website',
+                    url: student.portfolio_url || '',
+                    icon: BookOpen,
+                    actionText: 'Open Portfolio ↗',
+                    emptyText: 'Not added',
+                    bg: '#dcfce7',
+                    fg: '#15803d',
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.label}
+                      style={{
+                        padding: 16,
+                        borderRadius: 14,
+                        background: 'var(--surface-2)',
+                        border: '1px solid var(--line)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 10,
+                            background: item.bg,
+                            color: item.fg,
+                            display: 'grid',
+                            placeItems: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Icon size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{item.label}</div>
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              color: 'var(--muted)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              maxWidth: 200,
+                            }}
+                            title={item.url || item.emptyText}
+                          >
+                            {item.url ? item.url.replace(/^https?:\/\//i, '') : item.emptyText}
+                          </div>
+                        </div>
+                      </div>
+
+                      {item.url ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn-action"
+                          style={{
+                            background: item.bg,
+                            color: item.fg,
+                            textDecoration: 'none',
+                            width: '100%',
+                            justifyContent: 'center',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {item.actionText}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowEditModal(true)}
+                          className="btn-action"
+                          style={{
+                            background: '#fff',
+                            color: 'var(--muted)',
+                            border: '1px dashed var(--line)',
+                            width: '100%',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          + Add {item.label.split(' ')[0]}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -3069,13 +3245,13 @@ export default function StudentDetail() {
                   </div>
                   <div>
                     <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                      Portfolio / GitHub URL
+                      GitHub URL
                     </label>
                     <input
                       type="text"
                       placeholder="github.com/username"
-                      value={editForm.portfolio_url}
-                      onChange={(e) => setEditForm({ ...editForm, portfolio_url: e.target.value })}
+                      value={editForm.github_url}
+                      onChange={(e) => setEditForm({ ...editForm, github_url: e.target.value })}
                       style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
                     />
                   </div>
@@ -3083,15 +3259,107 @@ export default function StudentDetail() {
 
                 <div>
                   <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Resume URL / Document Link
+                    Portfolio Website URL
                   </label>
                   <input
                     type="text"
-                    placeholder="drive.google.com/... or resume document link"
-                    value={editForm.resume_url}
-                    onChange={(e) => setEditForm({ ...editForm, resume_url: e.target.value })}
+                    placeholder="yourportfolio.com"
+                    value={editForm.portfolio_url}
+                    onChange={(e) => setEditForm({ ...editForm, portfolio_url: e.target.value })}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
                   />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    Upload Resume (PDF, DOC, DOCX)
+                  </label>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      border: '1.5px dashed var(--line)',
+                      background: 'var(--surface-2)',
+                      cursor: 'pointer',
+                      fontSize: 13,
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <Upload size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {editForm.resume_file
+                          ? editForm.resume_file.name
+                          : 'Choose PDF, DOC, or DOCX file (max 10 MB)'}
+                      </span>
+                    </span>
+                    <span
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                        fontWeight: 600,
+                        fontSize: 12,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {editForm.resume_file ? 'Change' : 'Browse'}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const ext = file.name.toLowerCase().split('.').pop();
+                        if (!['pdf', 'doc', 'docx'].includes(ext)) {
+                          alert('Please upload a PDF, DOC, or DOCX file.');
+                          e.target.value = '';
+                          return;
+                        }
+                        if (file.size > 10 * 1024 * 1024) {
+                          alert('Resume file size must be 10 MB or less.');
+                          e.target.value = '';
+                          return;
+                        }
+                        setEditForm((prev) => ({ ...prev, resume_file: file }));
+                      }}
+                    />
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6, fontSize: 12 }}>
+                    {editForm.resume_file ? (
+                      <>
+                        <span style={{ color: '#15803d', fontWeight: 500 }}>
+                          Ready to upload ({(editForm.resume_file.size / 1024).toFixed(0)} KB)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditForm((prev) => ({ ...prev, resume_file: null }))}
+                          style={{ border: 'none', background: 'none', color: '#dc2626', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Remove
+                        </button>
+                      </>
+                    ) : (student?.resume_file || student?.resume_url || student?.resume) ? (
+                      <a
+                        href={student.resume_file || student.resume_url || student.resume}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}
+                      >
+                        View current resume ↗
+                      </a>
+                    ) : (
+                      <span style={{ color: 'var(--muted)' }}>No resume uploaded yet</span>
+                    )}
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 14 }}>
