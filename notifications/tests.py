@@ -68,6 +68,30 @@ class NotificationSecurityAndWSTests(TransactionTestCase):
         connected_bad, _ = await comm_bad_token.connect()
         self.assertFalse(connected_bad)
 
+        # Invalid subprotocol token
+        comm_bad_sub = WebsocketCommunicator(
+            application,
+            '/ws/notifications/',
+            subprotocols=['acadeno-jwt', 'invalid.jwt.token'],
+        )
+        connected_bad_sub, _ = await comm_bad_sub.connect()
+        self.assertFalse(connected_bad_sub)
+
+    async def test_websocket_accepts_jwt_via_subprotocol_header(self):
+        token = str(AccessToken.for_user(self.admin))
+        comm = WebsocketCommunicator(
+            application,
+            '/ws/notifications/',
+            subprotocols=['acadeno-jwt', token],
+        )
+        connected, subprotocol = await comm.connect()
+        self.assertTrue(connected)
+        self.assertEqual(subprotocol, 'acadeno-jwt')
+
+        init_msg = await comm.receive_json_from()
+        self.assertEqual(init_msg['type'], 'connection_established')
+        await comm.disconnect()
+
     async def test_websocket_accepts_valid_jwt_and_receives_realtime_push(self):
         token = str(AccessToken.for_user(self.admin))
         comm = WebsocketCommunicator(application, f'/ws/notifications/?token={token}')

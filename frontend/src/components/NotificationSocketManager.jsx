@@ -24,8 +24,9 @@ export default function NotificationSocketManager() {
       const currentToken = localStorage.getItem('access_token');
       if (!currentToken || unmounted) return;
 
-      const wsUrl = getWsUrl(`/ws/notifications/?token=${encodeURIComponent(currentToken)}`);
-      const ws = new WebSocket(wsUrl);
+      // Pass JWT via WebSocket subprotocol header so it never appears in the URL, browser console, or access logs
+      const wsUrl = getWsUrl('/ws/notifications/');
+      const ws = new WebSocket(wsUrl, ['acadeno-jwt', currentToken]);
       let opened = false;
       wsRef.current = ws;
 

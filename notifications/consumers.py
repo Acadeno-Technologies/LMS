@@ -22,7 +22,11 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         self.group_name = f"user_{user.id}"
 
         await self.channel_layer.group_add(self.group_name, self.channel_name)
-        await self.accept()
+        chosen_subprotocol = self.scope.get('ws_subprotocol')
+        if chosen_subprotocol:
+            await self.accept(subprotocol=chosen_subprotocol)
+        else:
+            await self.accept()
 
         try:
             unread_count = await self._get_unread_count(user.id)
