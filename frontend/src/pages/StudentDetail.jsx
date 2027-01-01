@@ -1381,9 +1381,13 @@ export default function StudentDetail() {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, marginTop: 4, fontSize: 13 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ink)' }}>
                   <Mail size={14} style={{ color: 'var(--muted)' }} />
-                  <a href={`mailto:${student.email}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-                    {student.email || 'No email registered'}
-                  </a>
+                  {student.email ? (
+                    <a href={`mailto:${student.email}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+                      {student.email}
+                    </a>
+                  ) : (
+                    <span style={{ color: 'var(--muted)' }}>No email registered</span>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ink)' }}>

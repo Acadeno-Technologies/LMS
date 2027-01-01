@@ -103,6 +103,13 @@ class StudentListSerializer(serializers.ModelSerializer):
             return t.name if t else 'Faculty'
         return 'Faculty'
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        email = (data.get('email') or '').strip()
+        if email.lower().endswith('@student.acadeno'):
+            data['email'] = ''
+        return data
+
     def get_attendance(self, obj):
         att_map = self.context.get('att_map', {})
         stats_map = self.context.get('stats_map', {})

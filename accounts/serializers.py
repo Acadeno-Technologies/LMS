@@ -131,6 +131,13 @@ class TrainerSerializer(serializers.ModelSerializer):
             'hue',
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        email = (data.get('email') or '').strip()
+        if email.lower().endswith('@student.acadeno'):
+            data['email'] = ''
+        return data
+
     def get_full_name(self, obj):
         return obj.name or (obj.user.get_full_name() if obj.user else '') or (obj.user.username if obj.user else '')
 
@@ -323,6 +330,13 @@ class StudentSerializer(serializers.ModelSerializer):
             'mock_interviews',
             'soft_skills',
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        email = (data.get('email') or '').strip()
+        if email.lower().endswith('@student.acadeno'):
+            data['email'] = ''
+        return data
 
     def get_full_name(self, obj):
         return obj.name or (obj.user.get_full_name() if obj.user else '') or (obj.user.username if obj.user else '')

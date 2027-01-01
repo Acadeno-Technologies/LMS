@@ -95,6 +95,13 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
             'tasks',
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        email = (data.get('email') or '').strip()
+        if email.lower().endswith('@student.acadeno'):
+            data['email'] = ''
+        return data
+
     def get_full_name(self, obj):
         return obj.name or (obj.user.get_full_name() if obj.user else '') or (obj.user.username if obj.user else '')
 
@@ -318,6 +325,13 @@ class AdminStudentSerializer(serializers.ModelSerializer):
             'portfolio_url',
             'attendance',
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        email = (data.get('email') or '').strip()
+        if email.lower().endswith('@student.acadeno'):
+            data['email'] = ''
+        return data
 
     def get_full_name(self, obj):
         return obj.name or (obj.user.get_full_name() if obj.user else '') or (obj.user.username if obj.user else '')
