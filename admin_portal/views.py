@@ -105,7 +105,12 @@ class AdminDashboardView(APIView):
         hues = [262, 285, 310, 336, 215, 172]
         trainers_list = []
         for i, t in enumerate(MentorProfile.objects.select_related('user', 'course')[:4]):
-            name = (t.name or (t.user.username if t.user else '') or 'Trainer').strip()
+            name = (
+                t.name
+                or (t.user.get_full_name() if t.user else '')
+                or (t.user.username if t.user else '')
+                or 'Trainer'
+            ).strip()
             parts = name.split()
             initials = (parts[0][0] + (parts[-1][0] if len(parts) > 1 else '')).upper() if parts else 'TR'
             trainers_list.append({
