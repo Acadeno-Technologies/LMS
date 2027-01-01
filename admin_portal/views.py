@@ -156,15 +156,21 @@ class AdminDashboardView(APIView):
             })
 
         # Trainer expected daily tasks and assignments
-        recent_tasks = TrainerTask.objects.select_related('trainer__user', 'assigned_by', 'student').order_by('-deadline', '-id')[:100]
+        recent_tasks = TrainerTask.objects.select_related('trainer__user', 'assigned_by', 'student__user').order_by('-deadline', '-id')[:100]
         trainer_tasks_data = [
             {
                 'id': t.id,
                 'trainer_id': t.trainer_id,
-                'trainer_name': t.trainer.name if t.trainer else 'Trainer',
+                'trainer_name': (
+                    (t.trainer.name or (t.trainer.user.get_full_name() if t.trainer.user else '') or (t.trainer.user.username if t.trainer.user else '') or 'Trainer').strip()
+                    if t.trainer else 'Trainer'
+                ),
                 'topic': t.topic or '',
                 'student_id': t.student_id,
-                'student_name': t.student.name if t.student else 'All Students',
+                'student_name': (
+                    (t.student.name or (t.student.user.get_full_name() if t.student.user else '') or (t.student.user.username if t.student.user else '') or 'Student').strip()
+                    if t.student else 'All Students'
+                ),
                 'student_reg_no': getattr(t.student, 'reg_no', f"STU-{t.student.id:04d}") if t.student else '',
                 'student_topics': t.student_topics or [],
                 'title': t.title,
@@ -181,18 +187,21 @@ class AdminDashboardView(APIView):
         ]
 
         # Students with today's attendance for admin dashboard
-        students_all = Student.objects.select_related('course').all().order_by('name')
+        students_all = Student.objects.select_related('course', 'user').all().order_by('name')
         today_att_map = {
             att.student_id: {
                 'status': att.status,
-                'marked_by': att.marked_by.name if att.marked_by else 'Admin'
+                'marked_by': (
+                    (att.marked_by.name or (att.marked_by.user.get_full_name() if att.marked_by.user else '') or (att.marked_by.user.username if att.marked_by.user else '') or 'Admin').strip()
+                    if att.marked_by else 'Admin'
+                ),
             }
             for att in today_attendance
         }
         students_daily_attendance = [
             {
                 'id': s.id,
-                'name': s.name,
+                'name': (s.name or (s.user.get_full_name() if s.user else '') or (s.user.username if s.user else '') or 'Student').strip(),
                 'reg_no': getattr(s, 'reg_no', f"STU-{s.id:04d}"),
                 'course_name': s.course.name if s.course else 'General',
                 'photo_url': s.photo_url or '',
@@ -206,7 +215,10 @@ class AdminDashboardView(APIView):
             {
                 'id': lr.id,
                 'trainer_id': lr.trainer_id,
-                'trainer_name': lr.trainer.name if lr.trainer else 'Trainer',
+                'trainer_name': (
+                    (lr.trainer.name or (lr.trainer.user.get_full_name() if lr.trainer.user else '') or (lr.trainer.user.username if lr.trainer.user else '') or 'Trainer').strip()
+                    if lr.trainer else 'Trainer'
+                ),
                 'trainer_course': lr.trainer.course.name if lr.trainer and lr.trainer.course else 'General',
                 'leave_type': lr.leave_type,
                 'leave_type_display': lr.get_leave_type_display(),

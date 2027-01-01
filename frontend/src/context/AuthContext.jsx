@@ -29,6 +29,18 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
+  const updateUser = (partial) => {
+    setUser((prev) => {
+      const next = { ...(prev || {}), ...partial };
+      try {
+        localStorage.setItem('user', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
   const getDashboardRoute = (role) => {
     const r = (role || '').toUpperCase();
     if (r === 'ADMIN') return '/admin-dashboard';
@@ -44,6 +56,7 @@ export function AuthProvider({ children }) {
         role: user?.role,
         login,
         logout,
+        updateUser,
         getDashboardRoute,
         loading,
       }}

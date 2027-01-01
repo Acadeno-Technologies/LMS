@@ -378,11 +378,50 @@ function StudentDetailSkeleton() {
   );
 }
 
+function ProfileSkeleton() {
+  return (
+    <>
+      <div className="route-shimmer-panel" style={{ padding: 24, marginBottom: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+          <Bar width={78} height={78} radius={999} style={{ flex: 'none' }} />
+          <div style={{ flex: 1, minWidth: 180 }}>
+            <Bar width={92} height={20} radius={999} style={{ marginBottom: 10 }} />
+            <Bar width="38%" height={24} style={{ marginBottom: 8 }} />
+            <Bar width="48%" height={14} />
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <Bar width={104} height={64} radius={14} />
+            <Bar width={104} height={64} radius={14} />
+            <Bar width={104} height={64} radius={14} />
+          </div>
+        </div>
+      </div>
+      <div className="route-shimmer-body">
+        <div className="route-shimmer-panel" style={{ padding: 24 }}>
+          <Bar width="42%" height={18} style={{ marginBottom: 18 }} />
+          <Bar width="100%" height={42} radius={12} style={{ marginBottom: 14 }} />
+          <Bar width="100%" height={42} radius={12} style={{ marginBottom: 14 }} />
+          <Bar width="100%" height={42} radius={12} style={{ marginBottom: 14 }} />
+          <Bar width={140} height={40} radius={999} style={{ marginLeft: 'auto' }} />
+        </div>
+        <div className="route-shimmer-panel" style={{ padding: 24 }}>
+          <Bar width="46%" height={18} style={{ marginBottom: 16 }} />
+          <Bar width="100%" height={44} radius={12} style={{ marginBottom: 10 }} />
+          <Bar width="100%" height={44} radius={12} style={{ marginBottom: 10 }} />
+          <Bar width="100%" height={44} radius={12} />
+        </div>
+      </div>
+    </>
+  );
+}
+
 export default function PageShimmerSkeleton({ pathname = '' }) {
   const path = String(pathname).toLowerCase();
 
   let content = <DashboardSkeleton />;
-  if (path.startsWith('/daily-tasks')) {
+  if (path.startsWith('/trainer-profile')) {
+    content = <ProfileSkeleton />;
+  } else if (path.startsWith('/daily-tasks')) {
     content = <DailyTasksSkeleton />;
   } else if (path.startsWith('/attendance')) {
     content = <AttendanceSkeleton />;
