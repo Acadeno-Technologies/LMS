@@ -160,6 +160,19 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
             user.set_password(password)
             user.save()
 
+        raw_name = self.initial_data.get('name') or self.initial_data.get('full_name') or ''
+        raw_name = raw_name.strip() if isinstance(raw_name, str) else ''
+        derived_name = (
+            raw_name
+            or f"{user_data.get('first_name', '')} {user_data.get('last_name', '')}".strip()
+            or user.get_full_name().strip()
+            or user.username
+        )
+        if not (validated_data.get('name') or '').strip():
+            validated_data['name'] = derived_name
+        if not validated_data.get('company_email'):
+            validated_data['company_email'] = user.email
+
         profile, _ = MentorProfile.objects.update_or_create(
             user=user,
             defaults=validated_data
@@ -184,6 +197,15 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
                 user.set_password(password)
             user.save()
             instance.company_email = user.email
+
+        raw_name = self.initial_data.get('name') or self.initial_data.get('full_name') or ''
+        raw_name = raw_name.strip() if isinstance(raw_name, str) else ''
+        if raw_name:
+            validated_data['name'] = raw_name
+        elif 'first_name' in user_data or 'last_name' in user_data or not (instance.name or '').strip():
+            fallback_name = (user.get_full_name().strip() if user else '') or (user.username if user else '')
+            if fallback_name:
+                validated_data['name'] = fallback_name
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)

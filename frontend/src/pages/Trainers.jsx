@@ -224,8 +224,10 @@ export default function Trainers() {
   const handleCreateTrainer = async (e) => {
     e.preventDefault();
     try {
-      const parts = formData.name.trim().split(' ');
+      const fullName = formData.name.trim();
+      const parts = fullName.split(/\s+/);
       const payload = {
+        name: fullName,
         username: formData.username.trim(),
         first_name: parts[0] || '',
         last_name: parts.slice(1).join(' ') || '',
