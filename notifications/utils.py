@@ -1,3 +1,5 @@
+import threading
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import get_user_model
@@ -20,21 +22,49 @@ def _serialize_notification(notif: Notification) -> dict:
     }
 
 
-def _push_to_ws(user_id: int, notif: Notification):
-    """Push a saved notification over Django Channels WebSocket to `user_<id>`."""
+def _send_ws_payload(user_id: int, payload: dict, unread_count: int):
     try:
         channel_layer = get_channel_layer()
         if not channel_layer:
             return
-        unread_count = Notification.objects.filter(recipient_id=user_id, is_read=False).count()
         async_to_sync(channel_layer.group_send)(
             f"user_{user_id}",
             {
                 'type': 'notify_message',
-                'notification': _serialize_notification(notif),
+                'notification': payload,
                 'unread_count': unread_count,
             },
         )
+    except Exception:
+        # Never break business API requests if channel layer is unavailable
+        pass
+
+
+def _push_to_ws(user_id: int, notif: Notification):
+    """Push a saved notification over Django Channels WebSocket without blocking on remote layers."""
+    try:
+        channel_layer = get_channel_layer()
+        if not channel_layer:
+            return
+        payload = _serialize_notification(notif)
+        unread_count = Notification.objects.filter(recipient_id=user_id, is_read=False).count()
+        # InMemoryChannelLayer is instantaneous and tied to the active test loop;
+        # dispatch remote layers (e.g., Redis) on a daemon thread so HTTP requests stay fast.
+        if channel_layer.__class__.__name__ == 'InMemoryChannelLayer':
+            async_to_sync(channel_layer.group_send)(
+                f"user_{user_id}",
+                {
+                    'type': 'notify_message',
+                    'notification': payload,
+                    'unread_count': unread_count,
+                },
+            )
+        else:
+            threading.Thread(
+                target=_send_ws_payload,
+                args=(user_id, payload, unread_count),
+                daemon=True,
+            ).start()
     except Exception:
         # Never break business API requests if channel layer is unavailable
         pass
