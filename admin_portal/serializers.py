@@ -48,6 +48,16 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
     )
     domain_name = serializers.CharField(source='course.name', read_only=True)
     department_name = serializers.CharField(source='department.name', read_only=True)
+    joined = serializers.DateField(source='joined_on', required=False, allow_null=True)
+    experience = serializers.DecimalField(
+        source='experience_years',
+        max_digits=4,
+        decimal_places=1,
+        required=False,
+        allow_null=True,
+        coerce_to_string=False,
+    )
+    photo = serializers.CharField(source='photo_url', default='', read_only=True)
     full_name = serializers.SerializerMethodField()
     students_count = serializers.SerializerMethodField()
     open_tasks_count = serializers.SerializerMethodField()
@@ -75,6 +85,8 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
             'domain_id',
             'domain_name',
             'joined',
+            'photo',
+            'photo_url',
             'students_count',
             'open_tasks_count',
             'initials',
@@ -189,6 +201,15 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
         if not validated_data.get('company_email'):
             validated_data['company_email'] = user.email
 
+        if 'department_name' in self.initial_data and 'department' not in validated_data:
+            raw_dept = self.initial_data.get('department_name')
+            dept_name = raw_dept.strip() if isinstance(raw_dept, str) else ''
+            if dept_name:
+                dept_obj, _ = Department.objects.get_or_create(name=dept_name[:100])
+                validated_data['department'] = dept_obj
+            else:
+                validated_data['department'] = None
+
         profile, _ = MentorProfile.objects.update_or_create(
             user=user,
             defaults=validated_data
@@ -223,8 +244,19 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
             if fallback_name:
                 validated_data['name'] = fallback_name
 
+        if 'department_name' in self.initial_data and 'department' not in validated_data:
+            raw_dept = self.initial_data.get('department_name')
+            dept_name = raw_dept.strip() if isinstance(raw_dept, str) else ''
+            if dept_name:
+                dept_obj, _ = Department.objects.get_or_create(name=dept_name[:100])
+                validated_data['department'] = dept_obj
+            else:
+                validated_data['department'] = None
+
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
+        if user:
+            instance.user = user
         instance.save()
         return instance
 
@@ -430,6 +462,8 @@ class AdminStudentSerializer(serializers.ModelSerializer):
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
+        if user:
+            instance.user = user
         instance.save()
         return instance
 

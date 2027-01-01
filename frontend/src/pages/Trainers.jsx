@@ -8,6 +8,7 @@ import { BookOpen, User, Users, FileText } from 'lucide-react';
 import { fetchWithAuth } from '../api';
 import { useDialog } from '../context/DialogContext';
 import { getDisplayName, matchesNameQuery } from '../utils/search';
+import { useCourses } from '../hooks/useQueries';
 
 function formatCompanyTenure(joinedStr) {
   if (!joinedStr) return null;
@@ -78,8 +79,23 @@ export default function Trainers() {
     password: '',
     phone: '',
     designation: '',
-    domain: '',
+    department_name: '',
+    joined: '',
+    experience: '',
+    domain_id: '',
   });
+  const [editForm, setEditForm] = useState({
+    name: '',
+    designation: '',
+    department_name: '',
+    domain_id: '',
+    email: '',
+    phone: '',
+    joined: '',
+    experience: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const { data: coursesList = [] } = useCourses();
   const [taskData, setTaskData] = useState({
     title: '',
     desc: '',
@@ -235,6 +251,10 @@ export default function Trainers() {
         ...(formData.password.trim() ? { password: formData.password.trim() } : {}),
         phone: formData.phone.trim(),
         designation: formData.designation.trim() || 'Trainer',
+        department_name: formData.department_name.trim(),
+        joined: formData.joined || null,
+        experience: formData.experience.trim() === '' ? null : formData.experience.trim(),
+        domain_id: formData.domain_id ? parseInt(formData.domain_id, 10) : null,
       };
       await fetchWithAuth('/api/admin/trainers/', {
         method: 'POST',
@@ -242,7 +262,18 @@ export default function Trainers() {
         body: JSON.stringify(payload),
       });
       setShowAddModal(false);
-      setFormData({ name: '', username: '', email: '', password: '', phone: '', designation: '', domain: '' });
+      setFormData({
+        name: '',
+        username: '',
+        email: '',
+        password: '',
+        phone: '',
+        designation: '',
+        department_name: '',
+        joined: '',
+        experience: '',
+        domain_id: '',
+      });
       loadTrainers();
     } catch (err) {
       alert(err.message || 'Failed to create trainer');
@@ -326,6 +357,23 @@ export default function Trainers() {
     }
   };
 
+  const openEditModalFor = (trainerObj) => {
+    setEditForm({
+      name: trainerObj.full_name || '',
+      designation: trainerObj.designation || '',
+      department_name: trainerObj.department_name || '',
+      domain_id: trainerObj.domain_id ? String(trainerObj.domain_id) : '',
+      email: trainerObj.email || '',
+      phone: trainerObj.phone || '',
+      joined: trainerObj.joined || '',
+      experience:
+        trainerObj.experience !== null && trainerObj.experience !== undefined
+          ? String(trainerObj.experience)
+          : '',
+    });
+    setShowEditModal(true);
+  };
+
   // If viewing a single trainer profile
   if (selectedTrainer) {
     const t = selectedTrainer;
@@ -347,13 +395,22 @@ export default function Trainers() {
           <section className="card" style={{ padding: '22px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 18 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
               <div className="phwrap">
-                <span className="av huge" style={{ '--h': t.hue || 262 }}>
-                  {t.initials}
-                </span>
+                {t.photo ? (
+                  <img
+                    src={t.photo}
+                    alt={t.full_name}
+                    className="av huge"
+                    style={{ objectFit: 'cover' }}
+                  />
+                ) : (
+                  <span className="av huge" style={{ '--h': t.hue || 262 }}>
+                    {t.initials}
+                  </span>
+                )}
                 <button
                   className="phedit"
-                  onClick={() => alert('Photo upload dialog: Click to select image file')}
-                  title="Edit profile photo"
+                  onClick={() => openEditModalFor(t)}
+                  title="Edit profile"
                 >
                   <svg viewBox="0 0 24 24">
                     <path d="M12 20h9" />
@@ -372,7 +429,7 @@ export default function Trainers() {
               <Link to="/mentor-dashboard" className="btn sm">
                 Open workspace
               </Link>
-              <button className="btn ghost sm" onClick={() => setShowEditModal(true)}>
+              <button className="btn ghost sm" onClick={() => openEditModalFor(t)}>
                 Edit profile
               </button>
               <button className="btn ghost sm" onClick={() => setShowPinModal(true)}>
@@ -423,8 +480,21 @@ export default function Trainers() {
                   {t.designation ? (
                     t.designation
                   ) : (
-                    <button className="addlink" onClick={() => setShowEditModal(true)}>
+                    <button className="addlink" onClick={() => openEditModalFor(t)}>
                       Add designation
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
+                <div className="small muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>Department</div>
+                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>
+                  {t.department_name ? (
+                    t.department_name
+                  ) : (
+                    <button className="addlink" onClick={() => openEditModalFor(t)}>
+                      Add department
                     </button>
                   )}
                 </div>
@@ -437,7 +507,7 @@ export default function Trainers() {
                     {t.email ? (
                       t.email
                     ) : (
-                      <button className="addlink" onClick={() => setShowEditModal(true)}>
+                      <button className="addlink" onClick={() => openEditModalFor(t)}>
                         Add company mail
                       </button>
                     )}
@@ -467,7 +537,7 @@ export default function Trainers() {
                       </div>
                     </>
                   ) : (
-                    <button className="addlink" onClick={() => setShowEditModal(true)}>
+                    <button className="addlink" onClick={() => openEditModalFor(t)}>
                       Add join date
                     </button>
                   )}
@@ -480,7 +550,7 @@ export default function Trainers() {
                   {t.phone ? (
                     t.phone
                   ) : (
-                    <button className="addlink" onClick={() => setShowEditModal(true)}>
+                    <button className="addlink" onClick={() => openEditModalFor(t)}>
                       Add phone
                     </button>
                   )}
@@ -597,55 +667,142 @@ export default function Trainers() {
 
         {/* Edit Profile Modal */}
         {showEditModal && (
-          <div className="overlay" onClick={() => setShowEditModal(false)}>
-            <div className="sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="overlay" onClick={() => !savingEdit && setShowEditModal(false)}>
+            <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
               <h2>Edit Trainer Profile</h2>
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await fetchWithAuth(`/api/admin/trainers/${t.id}/`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      designation: t.designation,
-                      phone: t.phone,
-                      email: t.email,
-                    }),
-                  });
-                  setShowEditModal(false);
-                  openTrainer(t.id);
+                  setSavingEdit(true);
+                  try {
+                    const updated = await fetchWithAuth(`/api/admin/trainers/${t.id}/`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        name: editForm.name.trim(),
+                        designation: editForm.designation.trim(),
+                        department_name: editForm.department_name.trim(),
+                        domain_id: editForm.domain_id ? parseInt(editForm.domain_id, 10) : null,
+                        email: editForm.email.trim(),
+                        phone: editForm.phone.trim(),
+                        joined: editForm.joined || null,
+                        experience: editForm.experience.trim() === '' ? null : editForm.experience.trim(),
+                      }),
+                    });
+                    setSelectedTrainer(updated);
+                    queryClient.setQueryData(['admin-trainer', String(t.id)], updated);
+                    queryClient.invalidateQueries({ queryKey: ['admin-trainers'] });
+                    queryClient.invalidateQueries({ queryKey: ['trainer-profile'] });
+                    setShowEditModal(false);
+                  } catch (err) {
+                    dialog.alert({
+                      title: 'Update Failed',
+                      message: err.message || 'Could not update trainer profile.',
+                      tone: 'error',
+                    });
+                  } finally {
+                    setSavingEdit(false);
+                  }
                 }}
               >
                 <div className="fld">
-                  <label>Designation</label>
+                  <label>Full Name</label>
                   <input
                     className="inp"
-                    defaultValue={t.designation}
-                    onChange={(e) => (t.designation = e.target.value)}
+                    required
+                    value={editForm.name}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
                   />
                 </div>
-                <div className="fld">
-                  <label>Company Email</label>
-                  <input
-                    className="inp"
-                    defaultValue={t.email}
-                    onChange={(e) => (t.email = e.target.value)}
-                  />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <div className="fld">
+                    <label>Designation</label>
+                    <input
+                      className="inp"
+                      placeholder="e.g. Senior Trainer"
+                      value={editForm.designation}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, designation: e.target.value }))}
+                    />
+                  </div>
+                  <div className="fld">
+                    <label>Department</label>
+                    <input
+                      className="inp"
+                      placeholder="e.g. Engineering"
+                      value={editForm.department_name}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, department_name: e.target.value }))}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <div className="fld">
+                    <label>Course / Domain</label>
+                    <select
+                      className="inp"
+                      value={editForm.domain_id}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, domain_id: e.target.value }))}
+                    >
+                      <option value="">General / None</option>
+                      {coursesList.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="fld">
+                    <label>Joined Date</label>
+                    <input
+                      className="inp"
+                      type="date"
+                      value={editForm.joined}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, joined: e.target.value }))}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <div className="fld">
+                    <label>Company Email</label>
+                    <input
+                      className="inp"
+                      type="email"
+                      value={editForm.email}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
+                    />
+                  </div>
+                  <div className="fld">
+                    <label>Phone</label>
+                    <input
+                      className="inp"
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    />
+                  </div>
                 </div>
                 <div className="fld">
-                  <label>Phone</label>
+                  <label>Experience (Years)</label>
                   <input
                     className="inp"
-                    defaultValue={t.phone}
-                    onChange={(e) => (t.phone = e.target.value)}
+                    type="number"
+                    min="0"
+                    max="60"
+                    step="0.5"
+                    placeholder="e.g. 3"
+                    value={editForm.experience}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, experience: e.target.value }))}
                   />
                 </div>
                 <div className="actions">
-                  <button type="button" className="btn ghost" onClick={() => setShowEditModal(false)}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={savingEdit}
+                    onClick={() => setShowEditModal(false)}
+                  >
                     Cancel
                   </button>
-                  <button type="submit" className="btn">
-                    Save Changes
+                  <button type="submit" className="btn" disabled={savingEdit}>
+                    {savingEdit ? 'Saving...' : 'Save Changes'}
                   </button>
                 </div>
               </form>
@@ -884,7 +1041,7 @@ export default function Trainers() {
       {/* Add Trainer Modal */}
       {showAddModal && (
         <div className="overlay" onClick={() => setShowAddModal(false)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
             <h2>Add New Trainer</h2>
             <form onSubmit={handleCreateTrainer} autoComplete="off">
               <div className="fld">
@@ -940,14 +1097,77 @@ export default function Trainers() {
                 />
               </div>
 
-              <div className="fld">
-                <label>Designation</label>
-                <input
-                  className="inp"
-                  placeholder="Enter designation"
-                  value={formData.designation}
-                  onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                <div className="fld">
+                  <label>Designation</label>
+                  <input
+                    className="inp"
+                    placeholder="Enter designation"
+                    value={formData.designation}
+                    onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
+                  />
+                </div>
+                <div className="fld">
+                  <label>Department</label>
+                  <input
+                    className="inp"
+                    placeholder="e.g. Engineering"
+                    value={formData.department_name}
+                    onChange={(e) => setFormData({ ...formData, department_name: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                <div className="fld">
+                  <label>Course / Domain</label>
+                  <select
+                    className="inp"
+                    value={formData.domain_id}
+                    onChange={(e) => setFormData({ ...formData, domain_id: e.target.value })}
+                  >
+                    <option value="">General / None</option>
+                    {coursesList.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="fld">
+                  <label>Joined Date</label>
+                  <input
+                    className="inp"
+                    type="date"
+                    value={formData.joined}
+                    onChange={(e) => setFormData({ ...formData, joined: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                <div className="fld">
+                  <label>Phone (Optional)</label>
+                  <input
+                    className="inp"
+                    placeholder="Enter phone number"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  />
+                </div>
+                <div className="fld">
+                  <label>Experience (Years)</label>
+                  <input
+                    className="inp"
+                    type="number"
+                    min="0"
+                    max="60"
+                    step="0.5"
+                    placeholder="e.g. 3"
+                    value={formData.experience}
+                    onChange={(e) => setFormData({ ...formData, experience: e.target.value })}
+                  />
+                </div>
               </div>
 
               <div className="actions">
