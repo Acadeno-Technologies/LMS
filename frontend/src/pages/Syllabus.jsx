@@ -46,6 +46,11 @@ export default function Syllabus() {
   const [uploadingPdfId, setUploadingPdfId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Add Custom Month Track Modal
+  const [showCustomDurationModal, setShowCustomDurationModal] = useState(false);
+  const [customMonthsInput, setCustomMonthsInput] = useState('');
+  const [creatingDuration, setCreatingDuration] = useState(false);
+
   // 1. Initialize selected course when courses load
   useEffect(() => {
     if (courses.length > 0 && !selectedCourseId) {
@@ -272,6 +277,66 @@ export default function Syllabus() {
   };
 
   const currentCourse = courses.find((c) => String(c.id) === String(selectedCourseId));
+  const durationOptions = Array.from(
+    new Set([
+      6,
+      3,
+      ...((currentCourse?.durations || []).map((d) => Number(d.months)).filter((n) => n > 0)),
+      ...(Number(selectedDuration) > 0 ? [Number(selectedDuration)] : []),
+    ])
+  )
+    .sort((a, b) => a - b)
+    .map(String);
+
+  const handleCreateCustomDuration = async (e) => {
+    e.preventDefault();
+    const monthsNum = parseInt(customMonthsInput, 10);
+    if (Number.isNaN(monthsNum) || monthsNum < 1 || monthsNum > 36) {
+      dialog.alert({
+        title: 'Invalid Duration',
+        message: 'Please enter a whole number of months between 1 and 36.',
+        tone: 'error',
+      });
+      return;
+    }
+    if (!selectedCourseId) return;
+
+    setCreatingDuration(true);
+    try {
+      const created = await fetchWithAuth(`/api/admin/courses/${selectedCourseId}/durations/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ months: monthsNum }),
+      });
+
+      queryClient.setQueryData(['courses'], (old) => {
+        if (!Array.isArray(old)) return old;
+        return old.map((c) => {
+          if (String(c.id) !== String(selectedCourseId)) return c;
+          const existing = Array.isArray(c.durations) ? c.durations : [];
+          if (existing.some((d) => Number(d.months) === monthsNum)) return c;
+          return {
+            ...c,
+            durations: [...existing, { id: created.id, months: created.months, fee_amount: null, syllabus_doc_url: '' }].sort(
+              (a, b) => a.months - b.months
+            ),
+          };
+        });
+      });
+      queryClient.invalidateQueries({ queryKey: ['courses'] });
+      setSelectedDuration(String(monthsNum));
+      setCustomMonthsInput('');
+      setShowCustomDurationModal(false);
+    } catch (err) {
+      dialog.alert({
+        title: 'Could Not Add Track',
+        message: err.message || 'Failed to create custom month track.',
+        tone: 'error',
+      });
+    } finally {
+      setCreatingDuration(false);
+    }
+  };
   const completedCount = modules.filter((m) => m.is_done).length;
   const progressPercent = modules.length > 0 ? Math.round((completedCount / modules.length) * 100) : 0;
 
@@ -312,17 +377,29 @@ export default function Syllabus() {
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
                 TRACK DURATION
               </label>
-              <div className="tabs" style={{ margin: 0 }}>
-                {['6', '3'].map((m) => (
-                  <button
-                    key={m}
-                    role="tab"
-                    aria-selected={selectedDuration === m}
-                    onClick={() => setSelectedDuration(m)}
-                  >
-                    {m} Months Track
-                  </button>
-                ))}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div className="tabs" style={{ margin: 0, flexWrap: 'wrap' }}>
+                  {durationOptions.map((m) => (
+                    <button
+                      key={m}
+                      role="tab"
+                      aria-selected={selectedDuration === m}
+                      onClick={() => setSelectedDuration(m)}
+                    >
+                      {m} {m === '1' ? 'Month' : 'Months'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => {
+                    setCustomMonthsInput('');
+                    setShowCustomDurationModal(true);
+                  }}
+                >
+                  + Custom Month
+                </button>
               </div>
             </div>
           </div>
@@ -578,6 +655,47 @@ export default function Syllabus() {
                 </button>
                 <button type="submit" className="btn" disabled={submitting}>
                   {submitting ? 'Saving...' : (editingModuleId ? 'Save Changes' : 'Add Module')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showCustomDurationModal && (
+        <div className="overlay" onClick={() => !creatingDuration && setShowCustomDurationModal(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400 }}>
+            <h2>Add Custom Month Track</h2>
+            <p className="small muted" style={{ marginBottom: 14 }}>
+              Create a custom syllabus duration (e.g. 1, 2, 4, 9, or 12 months) for <b>{currentCourse?.name || 'this course'}</b>.
+              Course fee stays empty until you set it.
+            </p>
+            <form onSubmit={handleCreateCustomDuration}>
+              <div className="fld">
+                <label>Duration (Months, 1–36)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="36"
+                  required
+                  className="inp"
+                  placeholder="e.g. 4"
+                  value={customMonthsInput}
+                  onChange={(e) => setCustomMonthsInput(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <div className="actions" style={{ marginTop: 18 }}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => setShowCustomDurationModal(false)}
+                  disabled={creatingDuration}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn" disabled={creatingDuration}>
+                  {creatingDuration ? 'Adding...' : 'Create Track'}
                 </button>
               </div>
             </form>

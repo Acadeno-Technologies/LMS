@@ -9,7 +9,7 @@ import AttendanceDonutChart from '../components/AttendanceDonutChart';
 import { fetchWithAuth, getCachedData } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../context/DialogContext';
-import { useSyllabus } from '../hooks/useQueries';
+import { useCourses, useSyllabus } from '../hooks/useQueries';
 
 export default function StudentDetail() {
   const { id } = useParams();
@@ -359,26 +359,34 @@ export default function StudentDetail() {
     enabled: Boolean(id),
   });
 
-  const { data: syllabus6 } = useSyllabus(student?.course, '6', { enabled: activeTab === 'syllabus' });
-  const { data: syllabus3 } = useSyllabus(student?.course, '3', { enabled: activeTab === 'syllabus' });
+  const { data: coursesList = [] } = useCourses({ enabled: activeTab === 'syllabus' });
+  const { data: allCourseSyllabus } = useSyllabus(student?.course, '', { enabled: activeTab === 'syllabus' });
+
+  const studentCourseObj = coursesList.find((c) => String(c.id) === String(student?.course));
+  const availableDurations = Array.from(
+    new Set([
+      6,
+      3,
+      ...((studentCourseObj?.durations || []).map((d) => Number(d.months)).filter((n) => n > 0)),
+      ...(Number(student?.duration_months) > 0 ? [Number(student.duration_months)] : []),
+    ])
+  ).sort((a, b) => a - b);
 
   useEffect(() => {
-    const list6 = Array.isArray(syllabus6) ? syllabus6 : [];
-    const list3 = Array.isArray(syllabus3) ? syllabus3 : [];
-    if (list6.length === 0 && list3.length === 0) return;
-    const combined = [...list6];
-    list3.forEach((item) => {
-      if (!combined.some((m) => m.title.toLowerCase() === item.title.toLowerCase())) {
-        combined.push(item);
+    const listAll = Array.isArray(allCourseSyllabus) ? allCourseSyllabus : [];
+    if (listAll.length === 0) return;
+    const deduped = [];
+    listAll.forEach((item) => {
+      if (!deduped.some((m) => m.title.toLowerCase() === item.title.toLowerCase())) {
+        deduped.push(item);
       }
     });
-    setAvailableSyllabus(combined);
-  }, [syllabus6, syllabus3]);
+    setAvailableSyllabus(deduped);
+  }, [allCourseSyllabus]);
 
   const loadCourseSyllabusLibrary = (courseId) => {
     if (!courseId) return;
-    queryClient.invalidateQueries({ queryKey: ['syllabus', String(courseId), '6'] });
-    queryClient.invalidateQueries({ queryKey: ['syllabus', String(courseId), '3'] });
+    queryClient.invalidateQueries({ queryKey: ['syllabus', String(courseId)] });
   };
 
   useEffect(() => {
@@ -1825,7 +1833,7 @@ export default function StudentDetail() {
                   Assigned Track: <b>{student.course_duration || `${student.duration_months || 6} Months`}</b>
                 </h3>
                 <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>
-                  Select 6-Month or 3-Month default curriculum, drag & drop modules to reorganize, or add custom syllabus parts.
+                  Select a standard or custom-month curriculum, drag & drop modules to reorganize, or add custom syllabus parts.
                 </p>
               </div>
 
@@ -1919,43 +1927,66 @@ export default function StudentDetail() {
                 {/* TRAINER SYLLABUS CONTROLS (TRAINER ONLY) */}
                 {isTrainer ? (
                   <>
-                    {/* 6-Month / 3-Month Default Toggle */}
-                    <div style={{ display: 'flex', background: 'var(--surface-2)', padding: 4, borderRadius: 10, border: '1px solid var(--line)' }}>
+                    {/* Dynamic Track Duration Toggle (includes custom months) */}
+                    <div style={{ display: 'flex', background: 'var(--surface-2)', padding: 4, borderRadius: 10, border: '1px solid var(--line)', flexWrap: 'wrap', gap: 2 }}>
+                      {availableDurations.map((m) => {
+                        const isActive = (student.duration_months || 6) === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => handleAssignDuration(m)}
+                            disabled={assigningDuration}
+                            style={{
+                              padding: '8px 14px',
+                              borderRadius: 8,
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              fontSize: 13,
+                              background: isActive ? 'var(--accent)' : 'transparent',
+                              color: isActive ? '#fff' : 'var(--muted)',
+                              transition: 'all 0.2s',
+                            }}
+                          >
+                            {m} {m === 1 ? 'Month' : 'Months'}
+                          </button>
+                        );
+                      })}
                       <button
                         type="button"
-                        onClick={() => handleAssignDuration(6)}
                         disabled={assigningDuration}
+                        onClick={async () => {
+                          const raw = await dialog.prompt({
+                            title: 'Assign Custom Month Track',
+                            message: 'Enter custom duration in months (1–36) that already has syllabus modules:',
+                            placeholder: 'e.g. 4',
+                            confirmText: 'Assign Track',
+                          });
+                          if (!raw) return;
+                          const m = parseInt(raw, 10);
+                          if (Number.isNaN(m) || m < 1 || m > 36) {
+                            dialog.alert({
+                              title: 'Invalid Duration',
+                              message: 'Please enter a whole number between 1 and 36.',
+                              tone: 'error',
+                            });
+                            return;
+                          }
+                          handleAssignDuration(m);
+                        }}
                         style={{
-                          padding: '8px 14px',
+                          padding: '8px 12px',
                           borderRadius: 8,
-                          border: 'none',
+                          border: '1px dashed var(--line)',
                           cursor: 'pointer',
                           fontWeight: 600,
-                          fontSize: 13,
-                          background: (student.duration_months === 6 || !student.duration_months) ? 'var(--accent)' : 'transparent',
-                          color: (student.duration_months === 6 || !student.duration_months) ? '#fff' : 'var(--muted)',
-                          transition: 'all 0.2s',
+                          fontSize: 12.5,
+                          background: 'transparent',
+                          color: 'var(--accent)',
                         }}
                       >
-                        Default 6 Month
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAssignDuration(3)}
-                        disabled={assigningDuration}
-                        style={{
-                          padding: '8px 14px',
-                          borderRadius: 8,
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontWeight: 600,
-                          fontSize: 13,
-                          background: student.duration_months === 3 ? 'var(--accent)' : 'transparent',
-                          color: student.duration_months === 3 ? '#fff' : 'var(--muted)',
-                          transition: 'all 0.2s',
-                        }}
-                      >
-                        Default 3 Month
+                        + Custom
                       </button>
                     </div>
 
@@ -2038,19 +2069,20 @@ export default function StudentDetail() {
                     <p style={{ fontSize: 13, color: 'var(--muted)', maxWidth: 400, margin: '0 auto 16px' }}>
                       Click <b>Default 6 Month</b> or <b>Default 3 Month</b> above to populate the standard course syllabus, or click <b>+ Add to Student</b> from the right panel.
                     </p>
-                    <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
-                      <button
-                        onClick={() => handleAssignDuration(6)}
-                        style={{ padding: '8px 16px', borderRadius: 8, background: 'var(--accent)', color: '#fff', border: 'none', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
-                      >
-                        Apply 6-Month Syllabus
-                      </button>
-                      <button
-                        onClick={() => handleAssignDuration(3)}
-                        style={{ padding: '8px 16px', borderRadius: 8, background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
-                      >
-                        Apply 3-Month Syllabus
-                      </button>
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      {availableDurations.map((m, i) => (
+                        <button
+                          key={m}
+                          onClick={() => handleAssignDuration(m)}
+                          style={
+                            i === 0
+                              ? { padding: '8px 16px', borderRadius: 8, background: 'var(--accent)', color: '#fff', border: 'none', fontWeight: 600, fontSize: 13, cursor: 'pointer' }
+                              : { padding: '8px 16px', borderRadius: 8, background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', fontWeight: 600, fontSize: 13, cursor: 'pointer' }
+                          }
+                        >
+                          Apply {m}-{m === 1 ? 'Month' : 'Month'} Syllabus
+                        </button>
+                      ))}
                     </div>
                   </div>
                 ) : (

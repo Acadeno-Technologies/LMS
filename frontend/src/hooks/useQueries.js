@@ -43,10 +43,15 @@ export function useTrainers(options = {}) {
 }
 
 export function useSyllabus(domainId, duration, options = {}) {
+  const durStr = duration !== undefined && duration !== null ? String(duration) : '';
   return useQuery({
-    queryKey: ['syllabus', String(domainId || ''), String(duration || '')],
-    queryFn: async ({ signal }) =>
-      normalizeList(await fetchWithAuth(`/api/admin/syllabus/?domain=${domainId}&duration=${duration}`, { signal })),
+    queryKey: ['syllabus', String(domainId || ''), durStr || 'all'],
+    queryFn: async ({ signal }) => {
+      const url = durStr
+        ? `/api/admin/syllabus/?domain=${domainId}&duration=${durStr}`
+        : `/api/admin/syllabus/?domain=${domainId}`;
+      return normalizeList(await fetchWithAuth(url, { signal }));
+    },
     enabled: Boolean(domainId) && (options.enabled ?? true),
     staleTime: REF_STALE_TIME,
     ...options,

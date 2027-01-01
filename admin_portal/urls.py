@@ -30,6 +30,7 @@ urlpatterns = [
     # Courses / Domains Management
     path('courses/', views.AdminCourseListCreateView.as_view(), name='admin_courses_list_create'),
     path('courses/<int:pk>/', views.AdminCourseDetailView.as_view(), name='admin_course_detail'),
+    path('courses/<int:pk>/durations/', views.AdminCourseDurationCreateView.as_view(), name='admin_course_duration_create'),
 
     # Syllabus Management
     path('syllabus/', views.AdminSyllabusListCreateView.as_view(), name='admin_syllabus_list_create'),
