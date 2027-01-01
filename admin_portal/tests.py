@@ -291,12 +291,29 @@ class AdminPortalAPITests(TestCase):
             'first_name': 'Maya',
             'last_name': 'Menon',
             'email': 'maya.menon@acadeno.example',
+            'department_name': 'Software Engineering',
+            'joined': '2026-01-15',
+            'experience': '4.5',
+            'domain_id': self.course.id,
         }, format='json')
         self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
 
         trainer = Trainer.objects.get(id=tid)
         self.assertEqual(trainer.name, 'Maya Menon')
         self.assertEqual(trainer.company_email, 'maya.menon@acadeno.example')
+        self.assertEqual(trainer.department.name, 'Software Engineering')
+        self.assertEqual(str(trainer.joined_on), '2026-01-15')
+        self.assertEqual(trainer.experience, 4.5)
+        self.assertEqual(trainer.course_id, self.course.id)
+
+        # Trainer sees Admin-managed fields on their own profile page
+        self.client.force_authenticate(user=trainer.user)
+        profile_res = self.client.get('/api/trainer/profile/')
+        self.assertEqual(profile_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(profile_res.data['department_name'], 'Software Engineering')
+        self.assertEqual(str(profile_res.data['joined']), '2026-01-15')
+        self.assertEqual(profile_res.data['experience'], 4.5)
+        self.assertEqual(profile_res.data['domain_name'], self.course.name)
 
     def test_dashboard_survives_empty_trainer_and_student_names(self):
         from accounts.models import TrainerTask, LeaveRequest
