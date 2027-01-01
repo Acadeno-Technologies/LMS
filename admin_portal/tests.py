@@ -250,3 +250,249 @@ class AdminPortalAPITests(TestCase):
         found = next(item for item in admin_res.data if item['id'] == task_id)
         self.assertEqual(len(found['student_topics']), 2)
         self.assertEqual(found['status'], 'completed')
+
+    def test_create_trainer_without_name_field_and_dashboard_survives(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post('/api/admin/trainers/', {
+            'username': 'alfas_ui',
+            'first_name': 'Alfas',
+            'last_name': '',
+            'email': 'alfas_test@acadeno.example',
+            'password': 'StrongPassword123',
+            'phone': '9876543210',
+            'designation': 'UI UX',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+        trainer = Trainer.objects.get(id=res.data['id'])
+        self.assertEqual(trainer.name, 'Alfas')
+        self.assertEqual(trainer.company_email, 'alfas_test@acadeno.example')
+
+        dash_res = self.client.get('/api/admin/dashboard/')
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+        names = [t['name'] for t in dash_res.data['trainers_list']]
+        self.assertIn('Alfas', names)
+
+    def test_create_and_update_trainer_syncs_name_and_email(self):
+        self.client.force_authenticate(user=self.admin)
+        create_res = self.client.post('/api/admin/trainers/', {
+            'name': 'Maya Nair',
+            'username': 'maya_trainer',
+            'first_name': 'Maya',
+            'last_name': 'Nair',
+            'email': 'maya@acadeno.example',
+            'password': 'StrongPassword123',
+            'designation': 'Lead Mentor',
+        }, format='json')
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        tid = create_res.data['id']
+
+        patch_res = self.client.patch(f'/api/admin/trainers/{tid}/', {
+            'first_name': 'Maya',
+            'last_name': 'Menon',
+            'email': 'maya.menon@acadeno.example',
+        }, format='json')
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+
+        trainer = Trainer.objects.get(id=tid)
+        self.assertEqual(trainer.name, 'Maya Menon')
+        self.assertEqual(trainer.company_email, 'maya.menon@acadeno.example')
+
+    def test_dashboard_survives_empty_trainer_and_student_names(self):
+        from accounts.models import TrainerTask, LeaveRequest
+
+        empty_tr_user = User.objects.create_user(
+            username='empty_tr_user',
+            email='empty_tr@test.com',
+            first_name='BlankName',
+            password='password123',
+            role='TRAINER',
+        )
+        empty_tr = Trainer.objects.create(user=empty_tr_user, name='')
+
+        empty_st_user = User.objects.create_user(
+            username='empty_st_user',
+            email='empty_st@test.com',
+            first_name='BlankStu',
+            password='password123',
+            role='STUDENT',
+        )
+        empty_st = Student.objects.create(user=empty_st_user, name='')
+
+        Attendance.objects.create(
+            student=empty_st,
+            attendance_date=timezone.localdate(),
+            status='present',
+            marked_by=empty_tr,
+        )
+        TrainerTask.objects.create(
+            trainer=empty_tr,
+            student=empty_st,
+            assigned_by=self.admin,
+            title='Empty name regression task',
+            deadline=timezone.localdate(),
+            status='pending',
+        )
+        LeaveRequest.objects.create(
+            trainer=empty_tr,
+            leave_type='casual',
+            from_date=timezone.localdate(),
+            to_date=timezone.localdate(),
+            reason='Testing empty name fallback',
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        dash_res = self.client.get('/api/admin/dashboard/')
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(all(bool(t['name']) and bool(t['initials']) for t in dash_res.data['trainers_list']))
+        self.assertTrue(all(bool(s['name']) for s in dash_res.data['students_daily_attendance']))
+        self.assertTrue(all(bool(t['trainer_name']) for t in dash_res.data['trainer_daily_tasks']))
+        self.assertTrue(all(bool(lr['trainer_name']) for lr in dash_res.data['leave_requests']))
+
+    def test_admin_create_and_update_student_no_intern_id_crash(self):
+        self.client.force_authenticate(user=self.admin)
+        create_res = self.client.post('/api/admin/students/', {
+            'username': 'new_admin_stu',
+            'first_name': 'Riya',
+            'last_name': 'Joseph',
+            'email': 'riya@student.test',
+            'password': 'StrongPassword123',
+            'phone': '9001122334',
+        }, format='json')
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        sid = create_res.data['id']
+        self.assertTrue(create_res.data['intern_id'].startswith('STU-'))
+
+        student = Student.objects.get(id=sid)
+        self.assertEqual(student.name, 'Riya Joseph')
+        self.assertEqual(student.email, 'riya@student.test')
+
+        patch_res = self.client.patch(f'/api/admin/students/{sid}/', {
+            'first_name': 'Riya',
+            'last_name': 'K',
+        }, format='json')
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        student.refresh_from_db()
+        self.assertEqual(student.name, 'Riya K')
+
+        dash_res = self.client.get('/api/admin/dashboard/')
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+
+    def test_rbac_blocks_unauthorized_and_non_admin_users(self):
+        admin_only_urls = [
+            '/api/admin/dashboard/',
+            '/api/admin/trainers/',
+            '/api/admin/courses/',
+            '/api/admin/students/',
+        ]
+        # Unauthenticated -> 401
+        self.client.force_authenticate(user=None)
+        for url in admin_only_urls:
+            self.assertEqual(self.client.get(url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Student -> 403
+        self.client.force_authenticate(user=self.stu_user)
+        for url in admin_only_urls:
+            self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Trainer -> 403 on admin-only management endpoints
+        self.client.force_authenticate(user=self.trainer_user)
+        for url in ['/api/admin/dashboard/', '/api/admin/trainers/']:
+            self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_syllabus_module_create_toggle_and_delete(self):
+        self.client.force_authenticate(user=self.admin)
+        create_res = self.client.post('/api/admin/syllabus/', {
+            'course': self.course.id,
+            'course_duration': self.duration.id,
+            'title': 'CI/CD Pipelines',
+            'weeks': 2,
+            'order': 1,
+        }, format='json')
+        self.assertIn(create_res.status_code, (status.HTTP_200_OK, status.HTTP_201_CREATED))
+        mid = create_res.data['id']
+
+        toggle_res = self.client.post(f'/api/admin/syllabus/{mid}/toggle/')
+        self.assertEqual(toggle_res.status_code, status.HTTP_200_OK)
+
+        list_res = self.client.get(f'/api/admin/syllabus/?course={self.course.id}&duration=6')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+
+        del_res = self.client.delete(f'/api/admin/syllabus/{mid}/')
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_notifications_endpoint_for_admin_and_trainer(self):
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(self.client.get('/api/notifications/').status_code, status.HTTP_200_OK)
+        self.client.force_authenticate(user=self.trainer_user)
+        self.assertEqual(self.client.get('/api/notifications/').status_code, status.HTTP_200_OK)
+
+    def test_trainer_can_view_and_update_own_profile_safely(self):
+        # Trainer updates allowed self-service fields
+        self.client.force_authenticate(user=self.trainer_user)
+        get_res = self.client.get('/api/trainer/profile/')
+        self.assertEqual(get_res.status_code, status.HTTP_200_OK)
+
+        patch_res = self.client.patch('/api/trainer/profile/', {
+            'name': 'Senior Cloud Trainer',
+            'email': 'cloud.updated@test.com',
+            'phone': '9988776655',
+            'designation': 'Lead DevOps Mentor',
+            'experience': '5.5',
+            'photo_url': 'https://example.com/trainer.png',
+            # Protected fields must be ignored:
+            'role': 'ADMIN',
+            'is_staff': True,
+            'pin': '9999',
+        }, format='json')
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['full_name'], 'Senior Cloud Trainer')
+        self.assertEqual(patch_res.data['email'], 'cloud.updated@test.com')
+        self.assertEqual(patch_res.data['phone'], '9988776655')
+        self.assertEqual(patch_res.data['designation'], 'Lead DevOps Mentor')
+
+        self.trainer.refresh_from_db()
+        self.trainer_user.refresh_from_db()
+        self.assertEqual(self.trainer.name, 'Senior Cloud Trainer')
+        self.assertEqual(self.trainer.company_email, 'cloud.updated@test.com')
+        self.assertEqual(self.trainer_user.first_name, 'Senior')
+        self.assertEqual(self.trainer_user.last_name, 'Cloud Trainer')
+        self.assertEqual(self.trainer_user.role, 'TRAINER')
+        self.assertFalse(self.trainer_user.is_staff)
+        self.assertNotEqual(self.trainer.pin, '9999')
+
+        # Validation guards
+        self.assertEqual(
+            self.client.patch('/api/trainer/profile/', {'name': '   '}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch('/api/trainer/profile/', {'email': 'not-an-email'}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch('/api/trainer/profile/', {'email': self.admin.email}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch('/api/trainer/profile/', {'experience': 99}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch('/api/trainer/profile/', {'photo_url': 'javascript:alert(1)'}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Password change via existing authenticated endpoint
+        pw_res = self.client.post('/api/admin/change-password/', {
+            'old_password': 'password123',
+            'new_password': 'newpassword456',
+        }, format='json')
+        self.assertEqual(pw_res.status_code, status.HTTP_200_OK)
+
+        # Student cannot update trainer profile
+        self.client.force_authenticate(user=self.stu_user)
+        self.assertEqual(
+            self.client.patch('/api/trainer/profile/', {'name': 'Hacked'}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )

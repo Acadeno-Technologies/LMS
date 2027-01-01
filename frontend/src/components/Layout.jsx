@@ -24,6 +24,7 @@ function getUpdatedSidebarRoutes(notifications, isAdmin) {
     '/syllabus',
     '/calendar',
     '/leave-requests',
+    '/trainer-profile',
   ];
 
   notifications.forEach((n) => {
@@ -409,6 +410,17 @@ export default function Layout({ children, activeTab = 'dashboard' }) {
                 </i>
                 <span>Calendar</span>
               </NavLink>
+
+              <NavLink to="/trainer-profile" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <i className="nav-ic" aria-hidden="true">
+                  <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="8.2" r="3.6" />
+                    <path d="M4.8 19.6c0-3.6 3.2-6 7.2-6s7.2 2.4 7.2 6" />
+                  </svg>
+                  {renderDot('/trainer-profile')}
+                </i>
+                <span>My Profile</span>
+              </NavLink>
             </>
           )}
 
@@ -478,7 +490,24 @@ export default function Layout({ children, activeTab = 'dashboard' }) {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <NotificationBell />
-            <div className="user">
+            <div
+              className="user"
+              onClick={() => {
+                if (user?.role?.toUpperCase() === 'MENTOR' || user?.role?.toUpperCase() === 'TRAINER') {
+                  navigate('/trainer-profile');
+                }
+              }}
+              style={
+                user?.role?.toUpperCase() === 'MENTOR' || user?.role?.toUpperCase() === 'TRAINER'
+                  ? { cursor: 'pointer' }
+                  : undefined
+              }
+              title={
+                user?.role?.toUpperCase() === 'MENTOR' || user?.role?.toUpperCase() === 'TRAINER'
+                  ? 'Open My Profile'
+                  : undefined
+              }
+            >
             <span id="uavw">
               <span className="av top-av" style={{ '--h': 262 }}>
                 {initials}
@@ -488,7 +517,14 @@ export default function Layout({ children, activeTab = 'dashboard' }) {
               <b id="uname">{displayName}</b>
               <small id="usub">{roleSub}</small>
             </div>
-            <button className="toplogout" onClick={handleLogout} aria-label="Logout">
+            <button
+              className="toplogout"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleLogout();
+              }}
+              aria-label="Logout"
+            >
               <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3" />
                 <path d="M16 8l4 4-4 4M20 12H9" />

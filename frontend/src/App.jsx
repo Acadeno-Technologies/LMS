@@ -19,6 +19,7 @@ const Attendance = lazy(() => import('./pages/Attendance'));
 const DailyTasks = lazy(() => import('./pages/DailyTasks'));
 const CalendarPage = lazy(() => import('./pages/CalendarPage'));
 const LeaveRequests = lazy(() => import('./pages/LeaveRequests'));
+const TrainerProfile = lazy(() => import('./pages/TrainerProfile'));
 
 function HomeRedirect() {
   const { user, loading, getDashboardRoute } = useAuth();
@@ -171,6 +172,15 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['MENTOR', 'mentor', 'TRAINER', 'trainer']}>
                 <MentorDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/trainer-profile"
+            element={
+              <ProtectedRoute allowedRoles={['MENTOR', 'mentor', 'TRAINER', 'trainer']}>
+                <TrainerProfile />
               </ProtectedRoute>
             }
           />

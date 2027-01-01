@@ -1,6 +1,6 @@
 import datetime
 from django.utils import timezone
-from django.db import models
+from django.db import models, transaction
 from rest_framework import generics, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -1147,6 +1147,140 @@ class TrainerCurrentOrListView(APIView):
         )
         serializer = TrainerSerializer(trainers, many=True)
         return Response(serializer.data)
+
+    def _update_self_profile(self, request):
+        user = request.user
+        role = (getattr(user, 'role', '') or '').upper()
+        if role not in ['TRAINER', 'MENTOR'] and not hasattr(user, 'trainer_profile'):
+            return Response(
+                {'detail': 'Only trainers can update a trainer profile here.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        trainer = (
+            Trainer.objects.select_related('user', 'department', 'course')
+            .filter(user=user)
+            .first()
+        )
+        if not trainer:
+            return Response(
+                {'detail': 'Trainer profile not found.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        data = request.data or {}
+        user_fields_to_save = []
+        trainer_fields_to_save = []
+
+        # Name / first_name / last_name (kept in sync on both User and Trainer)
+        raw_name = data.get('name') if 'name' in data else data.get('full_name')
+        if raw_name is not None:
+            cleaned_name = str(raw_name).strip()
+            if not cleaned_name:
+                return Response({'detail': 'Full name cannot be empty.'}, status=status.HTTP_400_BAD_REQUEST)
+            if len(cleaned_name) > 100:
+                return Response({'detail': 'Full name must be 100 characters or fewer.'}, status=status.HTTP_400_BAD_REQUEST)
+            trainer.name = cleaned_name
+            trainer_fields_to_save.append('name')
+            parts = cleaned_name.split(' ', 1)
+            user.first_name = parts[0]
+            user.last_name = parts[1] if len(parts) > 1 else ''
+            user_fields_to_save.extend(['first_name', 'last_name'])
+        else:
+            updated_user_name = False
+            if 'first_name' in data:
+                user.first_name = str(data.get('first_name') or '').strip()
+                user_fields_to_save.append('first_name')
+                updated_user_name = True
+            if 'last_name' in data:
+                user.last_name = str(data.get('last_name') or '').strip()
+                user_fields_to_save.append('last_name')
+                updated_user_name = True
+            if updated_user_name:
+                full = f"{user.first_name} {user.last_name}".strip()
+                if full:
+                    trainer.name = full[:100]
+                    trainer_fields_to_save.append('name')
+
+        # Email (kept in sync on User.email and Trainer.company_email)
+        if 'email' in data:
+            new_email = str(data.get('email') or '').strip()
+            if new_email:
+                from django.core.validators import validate_email
+                from django.core.exceptions import ValidationError as DjangoValidationError
+                try:
+                    validate_email(new_email)
+                except DjangoValidationError:
+                    return Response({'detail': 'Please enter a valid email address.'}, status=status.HTTP_400_BAD_REQUEST)
+                if User.objects.exclude(pk=user.pk).filter(email__iexact=new_email).exists():
+                    return Response({'detail': 'This email address is already in use.'}, status=status.HTTP_400_BAD_REQUEST)
+                user.email = new_email
+                user_fields_to_save.append('email')
+                trainer.company_email = new_email
+                trainer_fields_to_save.append('company_email')
+
+        # Phone
+        if 'phone' in data:
+            phone = str(data.get('phone') or '').strip()
+            if len(phone) > 20:
+                return Response({'detail': 'Phone number must be 20 characters or fewer.'}, status=status.HTTP_400_BAD_REQUEST)
+            trainer.phone = phone
+            trainer_fields_to_save.append('phone')
+
+        # Designation
+        if 'designation' in data:
+            designation = str(data.get('designation') or '').strip()
+            if len(designation) > 100:
+                return Response({'detail': 'Designation must be 100 characters or fewer.'}, status=status.HTTP_400_BAD_REQUEST)
+            trainer.designation = designation
+            trainer_fields_to_save.append('designation')
+
+        # Experience (years)
+        exp_key = 'experience_years' if 'experience_years' in data else ('experience' if 'experience' in data else None)
+        if exp_key is not None:
+            raw_exp = data.get(exp_key)
+            if raw_exp in (None, ''):
+                trainer.experience_years = None
+                trainer_fields_to_save.append('experience_years')
+            else:
+                try:
+                    from decimal import Decimal, InvalidOperation
+                    exp_val = Decimal(str(raw_exp))
+                    if exp_val < 0 or exp_val > 60:
+                        return Response({'detail': 'Experience must be between 0 and 60 years.'}, status=status.HTTP_400_BAD_REQUEST)
+                    trainer.experience_years = exp_val
+                    trainer_fields_to_save.append('experience_years')
+                except (InvalidOperation, ValueError, TypeError):
+                    return Response({'detail': 'Experience must be a valid number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Photo URL
+        photo_key = 'photo_url' if 'photo_url' in data else ('photo' if 'photo' in data else None)
+        if photo_key is not None:
+            photo_url = str(data.get(photo_key) or '').strip()
+            if photo_url and not (photo_url.startswith('https://') or photo_url.startswith('http://') or photo_url.startswith('/')):
+                return Response({'detail': 'Photo URL must start with http://, https://, or /.'}, status=status.HTTP_400_BAD_REQUEST)
+            if len(photo_url) > 255:
+                return Response({'detail': 'Photo URL must be 255 characters or fewer.'}, status=status.HTTP_400_BAD_REQUEST)
+            trainer.photo_url = photo_url
+            trainer_fields_to_save.append('photo_url')
+
+        with transaction.atomic():
+            if user_fields_to_save:
+                user.save(update_fields=list(dict.fromkeys(user_fields_to_save)))
+            if trainer_fields_to_save:
+                # Keep trainer.user pointing to the updated user instance so Trainer.save()
+                # syncs company_email with the new user.email instead of a stale cached object.
+                trainer.user = user
+                trainer.save(update_fields=list(dict.fromkeys(trainer_fields_to_save)))
+
+        trainer.refresh_from_db()
+        return Response(TrainerSerializer(trainer).data, status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        return self._update_self_profile(request)
+
+    def put(self, request):
+        return self._update_self_profile(request)
 
 
 class TrainerListAPIView(generics.ListCreateAPIView):

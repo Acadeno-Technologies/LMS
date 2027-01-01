@@ -18,6 +18,22 @@ from accounts.models import (
 )
 
 
+def _display_name(profile, default=''):
+    if not profile:
+        return default
+    name = (getattr(profile, 'name', '') or '').strip()
+    if name:
+        return name
+    user = getattr(profile, 'user', None)
+    if user:
+        full = (user.get_full_name() or '').strip()
+        if full:
+            return full
+        if user.username:
+            return user.username
+    return default
+
+
 class AdminTrainerSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', required=False)
     email = serializers.EmailField(source='user.email', required=False, allow_blank=True)
@@ -282,7 +298,9 @@ class AdminStudentSerializer(serializers.ModelSerializer):
     def get_mentor_name(self, obj):
         enr = obj.enrollments.first()
         batch = enr.batch if enr and enr.batch else None
-        return batch.trainer.name if batch and batch.trainer else 'Unassigned'
+        if batch and batch.trainer:
+            return _display_name(batch.trainer, 'Unassigned')
+        return 'Unassigned'
 
     def get_intern_id(self, obj):
         return f"STU-{obj.id:04d}"
@@ -362,8 +380,21 @@ class AdminStudentSerializer(serializers.ModelSerializer):
             user.set_password(password)
             user.save()
 
-        if not validated_data.get('intern_id'):
-            validated_data['intern_id'] = f'STU-{user.id:04d}'
+        raw_name = self.initial_data.get('name') or self.initial_data.get('full_name') or ''
+        raw_name = raw_name.strip() if isinstance(raw_name, str) else ''
+        derived_name = (
+            raw_name
+            or f"{user_data.get('first_name', '')} {user_data.get('last_name', '')}".strip()
+            or user.get_full_name().strip()
+            or user.username
+        )
+        if not (validated_data.get('name') or '').strip():
+            validated_data['name'] = derived_name
+        if not validated_data.get('email'):
+            validated_data['email'] = user.email
+
+        # Note: intern_id is a computed SerializerMethodField (STU-XXXX), not a DB column on Student.
+        validated_data.pop('intern_id', None)
 
         profile, _ = InternProfile.objects.update_or_create(
             user=user,
@@ -387,6 +418,15 @@ class AdminStudentSerializer(serializers.ModelSerializer):
                 user.set_password(password)
             user.save()
             instance.email = user.email
+
+        raw_name = self.initial_data.get('name') or self.initial_data.get('full_name') or ''
+        raw_name = raw_name.strip() if isinstance(raw_name, str) else ''
+        if raw_name:
+            validated_data['name'] = raw_name
+        elif 'first_name' in user_data or 'last_name' in user_data or not (instance.name or '').strip():
+            fallback_name = (user.get_full_name().strip() if user else '') or (user.username if user else '')
+            if fallback_name:
+                validated_data['name'] = fallback_name
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
