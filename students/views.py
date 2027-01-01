@@ -190,6 +190,15 @@ class StudentListAPIView(generics.ListCreateAPIView):
                 category='student_verification',
                 link=f'/students?status=pending_verification&highlight={student.id}',
             )
+        elif assigned_trainer and assigned_trainer.user:
+            from notifications.utils import notify_user
+            notify_user(
+                assigned_trainer.user,
+                title='New Student Assigned',
+                message=f"{student.name} has been enrolled and assigned to you by Admin.",
+                category='student_verification',
+                link='/mentor-dashboard',
+            )
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

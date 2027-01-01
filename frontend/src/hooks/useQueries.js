@@ -123,7 +123,7 @@ export function prefetchRouteQueries(queryClient, to, isAdmin) {
     queryClient.prefetchQuery({
       queryKey: ['mentor-dashboard'],
       queryFn: ({ signal }) => fetchWithAuth('/api/dashboard/mentor/', { signal }),
-      staleTime: 2 * 60 * 1000,
+      staleTime: 15 * 1000,
     });
   } else if (to === '/trainer-profile') {
     queryClient.prefetchQuery({

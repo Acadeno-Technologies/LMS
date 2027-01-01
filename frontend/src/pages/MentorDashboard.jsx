@@ -181,6 +181,8 @@ export default function MentorDashboard() {
   } = useQuery({
     queryKey: ['mentor-dashboard'],
     queryFn: ({ signal }) => fetchWithAuth('/api/dashboard/mentor/', { signal }),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   useEffect(() => {
@@ -232,6 +234,8 @@ export default function MentorDashboard() {
     queryKey: ['trainer-attendance', selectedAttDate],
     queryFn: ({ signal }) => fetchWithAuth(`/api/trainer/attendance/?date=${selectedAttDate}`, { signal }),
     enabled: Boolean(selectedAttDate),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   useEffect(() => {

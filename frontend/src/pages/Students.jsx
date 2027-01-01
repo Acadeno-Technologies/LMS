@@ -263,6 +263,7 @@ export default function Students() {
         patchCacheList((list) => list.map((s) => (s.id === tempId ? created : s)));
       }
       queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['trainer-attendance'] });
       queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['admin-trainers'] });
       loadStudents();
@@ -316,6 +317,7 @@ export default function Students() {
           });
           queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
           queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['trainer-attendance'] });
           loadStudents();
         } catch (err) {
           setStudents(prevStudents);
@@ -353,6 +355,9 @@ export default function Students() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ status: 'blacklisted' }),
           });
+          queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['trainer-attendance'] });
           loadStudents();
         } catch (err) {
           setStudents(prevStudents);
@@ -389,6 +394,7 @@ export default function Students() {
           });
           queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
           queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['trainer-attendance'] });
           loadStudents();
         } catch (err) {
           setStudents(prevStudents);

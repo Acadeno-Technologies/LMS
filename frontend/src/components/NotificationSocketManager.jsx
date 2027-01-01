@@ -56,6 +56,13 @@ export default function NotificationSocketManager() {
                   : (prev?.unread_count || 0) + 1;
               return { ...(prev || {}), results: nextResults, unread_count: nextUnread };
             });
+            if (incoming.category === 'student_verification') {
+              queryClient.invalidateQueries({ queryKey: ['students'] });
+              queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+              queryClient.invalidateQueries({ queryKey: ['trainer-attendance'] });
+              queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+              queryClient.invalidateQueries({ queryKey: ['admin-trainers'] });
+            }
             window.dispatchEvent(new CustomEvent('acadeno:notification', { detail: incoming }));
           }
         } catch {
