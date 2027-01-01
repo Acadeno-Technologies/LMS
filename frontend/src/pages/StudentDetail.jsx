@@ -10,6 +10,7 @@ import { fetchWithAuth, getCachedData } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../context/DialogContext';
 import { useCourses, useSyllabus } from '../hooks/useQueries';
+import { normalizeExternalUrl } from '../utils/url';
 
 export default function StudentDetail() {
   const { id } = useParams();
@@ -760,6 +761,20 @@ export default function StudentDetail() {
 
   const handleUpdateStudent = async (e) => {
     e.preventDefault();
+    let photoUrl = '';
+    let linkedinUrl = '';
+    let portfolioUrl = '';
+    let resumeUrl = '';
+    try {
+      photoUrl = normalizeExternalUrl(editForm.photo_url);
+      linkedinUrl = normalizeExternalUrl(editForm.linkedin_url);
+      portfolioUrl = normalizeExternalUrl(editForm.portfolio_url);
+      resumeUrl = normalizeExternalUrl(editForm.resume_url);
+    } catch (urlErr) {
+      alert(urlErr.message || 'Please enter valid URLs.');
+      return;
+    }
+
     setSaving(true);
     try {
       await fetchWithAuth(`/api/students/${id}/`, {
@@ -772,10 +787,10 @@ export default function StudentDetail() {
           track: editForm.track.trim(),
           status: editForm.status,
           placement_status: editForm.placement_status,
-          photo_url: editForm.photo_url.trim(),
-          linkedin_url: editForm.linkedin_url.trim(),
-          portfolio_url: editForm.portfolio_url.trim(),
-          resume_url: editForm.resume_url.trim(),
+          photo_url: photoUrl,
+          linkedin_url: linkedinUrl,
+          portfolio_url: portfolioUrl,
+          resume_url: resumeUrl,
         }),
       });
       alert('Student profile updated successfully!');
@@ -2993,8 +3008,8 @@ export default function StudentDetail() {
                     Student Photo URL
                   </label>
                   <input
-                    type="url"
-                    placeholder="https://images.unsplash.com/..."
+                    type="text"
+                    placeholder="images.unsplash.com/..."
                     value={editForm.photo_url}
                     onChange={(e) => setEditForm({ ...editForm, photo_url: e.target.value })}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
@@ -3041,7 +3056,8 @@ export default function StudentDetail() {
                       LinkedIn URL
                     </label>
                     <input
-                      type="url"
+                      type="text"
+                      placeholder="linkedin.com/in/username"
                       value={editForm.linkedin_url}
                       onChange={(e) => setEditForm({ ...editForm, linkedin_url: e.target.value })}
                       style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
@@ -3052,7 +3068,8 @@ export default function StudentDetail() {
                       Portfolio / GitHub URL
                     </label>
                     <input
-                      type="url"
+                      type="text"
+                      placeholder="github.com/username"
                       value={editForm.portfolio_url}
                       onChange={(e) => setEditForm({ ...editForm, portfolio_url: e.target.value })}
                       style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
@@ -3065,8 +3082,8 @@ export default function StudentDetail() {
                     Resume URL / Document Link
                   </label>
                   <input
-                    type="url"
-                    placeholder="https://drive.google.com/... or resume document link"
+                    type="text"
+                    placeholder="drive.google.com/... or resume document link"
                     value={editForm.resume_url}
                     onChange={(e) => setEditForm({ ...editForm, resume_url: e.target.value })}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}

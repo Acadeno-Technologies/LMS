@@ -8,6 +8,7 @@ import { fetchWithAuth, getCachedData } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useCourses, useStudents, useTrainers } from '../hooks/useQueries';
 import { getDisplayName, matchesNameQuery } from '../utils/search';
+import { normalizeExternalUrl } from '../utils/url';
 
 export default function Students() {
   const navigate = useNavigate();
@@ -146,6 +147,18 @@ export default function Students() {
     const selectedCourse = courses.find((c) => String(c.id) === String(formData.course_id));
     const selectedTrainer = trainers.find((t) => String(t.id) === String(formData.trainer_id));
 
+    let normalizedResumeUrl = '';
+    let normalizedLinkedinUrl = '';
+    let normalizedGithubUrl = '';
+    try {
+      normalizedResumeUrl = normalizeExternalUrl(formData.resume_url);
+      normalizedLinkedinUrl = normalizeExternalUrl(formData.linkedin_url);
+      normalizedGithubUrl = normalizeExternalUrl(formData.github_url);
+    } catch (urlErr) {
+      alert(urlErr.message || 'Please enter valid URLs.');
+      return;
+    }
+
     const payload = new FormData();
     payload.append('name', trimmedName);
     payload.append('username', trimmedUsername);
@@ -154,9 +167,9 @@ export default function Students() {
     if (formData.trainer_id) payload.append('trainer_id', formData.trainer_id);
     if (formData.course_id) payload.append('course', formData.course_id);
     payload.append('track', trimmedTrack);
-    payload.append('resume_url', formData.resume_url.trim());
-    payload.append('linkedin_url', formData.linkedin_url.trim());
-    payload.append('github_url', formData.github_url.trim());
+    payload.append('resume_url', normalizedResumeUrl);
+    payload.append('linkedin_url', normalizedLinkedinUrl);
+    payload.append('github_url', normalizedGithubUrl);
     if (formData.resume_file) {
       payload.append('resume_file', formData.resume_file);
     }
@@ -1823,8 +1836,8 @@ export default function Students() {
                     Resume URL (Optional)
                   </label>
                   <input
-                    type="url"
-                    placeholder="https://drive.google.com/... (optional if file uploaded)"
+                    type="text"
+                    placeholder="drive.google.com/... (optional if file uploaded)"
                     value={formData.resume_url}
                     onChange={(e) => setFormData({ ...formData, resume_url: e.target.value })}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
@@ -1837,8 +1850,8 @@ export default function Students() {
                       LinkedIn Profile Link
                     </label>
                     <input
-                      type="url"
-                      placeholder="https://linkedin.com/in/username"
+                      type="text"
+                      placeholder="linkedin.com/in/username"
                       value={formData.linkedin_url}
                       onChange={(e) => setFormData({ ...formData, linkedin_url: e.target.value })}
                       style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
@@ -1849,8 +1862,8 @@ export default function Students() {
                       GitHub Profile Link
                     </label>
                     <input
-                      type="url"
-                      placeholder="https://github.com/username"
+                      type="text"
+                      placeholder="github.com/username"
                       value={formData.github_url}
                       onChange={(e) => setFormData({ ...formData, github_url: e.target.value })}
                       style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
