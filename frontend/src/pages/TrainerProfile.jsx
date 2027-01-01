@@ -43,7 +43,6 @@ export default function TrainerProfile() {
   });
   const [selectedPhotoFile, setSelectedPhotoFile] = useState(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState('');
-  const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState({ type: '', text: '' });
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
@@ -165,38 +164,75 @@ export default function TrainerProfile() {
       return;
     }
 
-    setSavingProfile(true);
-    setProfileFeedback({ type: '', text: '' });
+    const prevProfile = queryClient.getQueryData(['trainer-profile']);
+    const prevForm = { ...form };
+    const prevUser = {
+      first_name: user?.first_name,
+      last_name: user?.last_name,
+      email: user?.email,
+    };
+    const photoFileToUpload = selectedPhotoFile;
+    const previewUrlToKeep = localPreviewUrl;
+    const nameParts = cleanedName.split(/\s+/);
+    const nextFirstName = nameParts[0] || '';
+    const nextLastName = nameParts.slice(1).join(' ');
+    const nextEmail = form.email.trim();
+    const nextPhone = form.phone.trim();
+    const nextDesignation = form.designation.trim();
+    const nextExperience = form.experience.trim() === '' ? null : Number(form.experience.trim());
+    const nextPhotoUrl = form.photo_url.trim();
+
+    // Update UI, cache, and topbar/sidebar immediately (save runs in background)
+    const optimisticProfile = {
+      ...(prevProfile && !Array.isArray(prevProfile) ? prevProfile : {}),
+      full_name: cleanedName,
+      first_name: nextFirstName,
+      last_name: nextLastName,
+      email: nextEmail,
+      phone: nextPhone,
+      designation: nextDesignation,
+      experience: Number.isNaN(nextExperience) ? null : nextExperience,
+      photo: previewUrlToKeep || nextPhotoUrl,
+    };
+
+    queryClient.setQueryData(['trainer-profile'], optimisticProfile);
+    updateUser({
+      first_name: nextFirstName,
+      last_name: nextLastName,
+      email: nextEmail,
+    });
+    setProfileFeedback({
+      type: 'success',
+      text: 'Profile updated!',
+    });
 
     try {
       let updated;
-      if (selectedPhotoFile) {
+      if (photoFileToUpload) {
         const fd = new FormData();
         fd.append('name', cleanedName);
-        fd.append('email', form.email.trim());
-        fd.append('phone', form.phone.trim());
-        fd.append('designation', form.designation.trim());
+        fd.append('email', nextEmail);
+        fd.append('phone', nextPhone);
+        fd.append('designation', nextDesignation);
         fd.append('experience', form.experience.trim());
-        fd.append('photo', selectedPhotoFile);
+        fd.append('photo', photoFileToUpload);
 
         updated = await fetchWithAuth('/api/trainer/profile/', {
           method: 'PATCH',
           body: fd,
         });
       } else {
-        const payload = {
-          name: cleanedName,
-          email: form.email.trim(),
-          phone: form.phone.trim(),
-          designation: form.designation.trim(),
-          experience: form.experience.trim() === '' ? null : form.experience.trim(),
-          photo_url: form.photo_url.trim(),
-        };
-
         updated = await fetchWithAuth('/api/trainer/profile/', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            name: cleanedName,
+            email: nextEmail,
+            phone: nextPhone,
+            designation: nextDesignation,
+            experience: form.experience.trim() === '' ? null : form.experience.trim(),
+            photo_url: nextPhotoUrl,
+          }),
         });
       }
 
@@ -204,27 +240,24 @@ export default function TrainerProfile() {
       queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
 
       setSelectedPhotoFile(null);
-      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+      if (previewUrlToKeep) URL.revokeObjectURL(previewUrlToKeep);
       setLocalPreviewUrl('');
       if (fileInputRef.current) fileInputRef.current.value = '';
 
       updateUser({
-        first_name: updated.first_name ?? cleanedName.split(' ')[0],
-        last_name: updated.last_name ?? cleanedName.split(' ').slice(1).join(' '),
-        email: updated.email ?? form.email.trim(),
-      });
-
-      setProfileFeedback({
-        type: 'success',
-        text: 'Your profile has been updated successfully.',
+        first_name: updated.first_name ?? nextFirstName,
+        last_name: updated.last_name ?? nextLastName,
+        email: updated.email ?? nextEmail,
       });
     } catch (err) {
+      // Roll back optimistic state if the background save fails
+      queryClient.setQueryData(['trainer-profile'], prevProfile);
+      setForm(prevForm);
+      updateUser(prevUser);
       setProfileFeedback({
         type: 'error',
-        text: err.message || 'Failed to update profile.',
+        text: err.message || 'Failed to update profile. Changes were reverted.',
       });
-    } finally {
-      setSavingProfile(false);
     }
   };
 
@@ -712,7 +745,6 @@ export default function TrainerProfile() {
               <button
                 type="submit"
                 className="btn"
-                disabled={savingProfile}
                 style={{
                   background: 'linear-gradient(135deg, #8b5cf6, #5b3fe0)',
                   color: '#ffffff',
@@ -722,7 +754,7 @@ export default function TrainerProfile() {
                 }}
               >
                 <Save size={15} />
-                {savingProfile ? 'Saving...' : 'Save Changes'}
+                Save Changes
               </button>
             </div>
           </form>

@@ -94,7 +94,6 @@ export default function Trainers() {
     joined: '',
     experience: '',
   });
-  const [savingEdit, setSavingEdit] = useState(false);
   const { data: coursesList = [] } = useCourses();
   const [taskData, setTaskData] = useState({
     title: '',
@@ -324,16 +323,36 @@ export default function Trainers() {
 
   const handleSaveExperience = async (e) => {
     e.preventDefault();
+    const trainerId = selectedTrainer.id;
+    const prevSelected = selectedTrainer;
+    const prevListCache = queryClient.getQueryData(['admin-trainers']);
+    const nextExp = parseFloat(expValue);
+    const expNum = Number.isNaN(nextExp) ? 0 : nextExp;
+
+    // Close modal & update UI immediately (save runs in background)
+    setShowExpModal(false);
+    const patchTrainer = (obj) => (obj ? { ...obj, experience: expNum } : obj);
+    setSelectedTrainer((prev) => patchTrainer(prev));
+    queryClient.setQueryData(['admin-trainer', String(trainerId)], (old) => patchTrainer(old));
+    queryClient.setQueryData(['admin-trainers'], (old) => {
+      const list = Array.isArray(old) ? old : old?.results;
+      if (!Array.isArray(list)) return old;
+      const next = list.map((item) => (item.id === trainerId ? patchTrainer(item) : item));
+      return Array.isArray(old) ? next : { ...old, results: next };
+    });
+
     try {
-      await fetchWithAuth(`/api/admin/trainers/${selectedTrainer.id}/experience/`, {
+      await fetchWithAuth(`/api/admin/trainers/${trainerId}/experience/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ experience: parseInt(expValue, 10) || 0 }),
+        body: JSON.stringify({ experience: expNum }),
       });
-      setShowExpModal(false);
-      openTrainer(selectedTrainer.id);
+      queryClient.invalidateQueries({ queryKey: ['trainer-profile'] });
     } catch (err) {
-      alert(err.message || 'Error updating experience');
+      setSelectedTrainer(prevSelected);
+      queryClient.setQueryData(['admin-trainer', String(trainerId)], prevSelected);
+      queryClient.setQueryData(['admin-trainers'], prevListCache);
+      dialog.alert({ title: 'Update Failed', message: err.message || 'Error updating experience', tone: 'error' });
     }
   };
 
@@ -667,41 +686,81 @@ export default function Trainers() {
 
         {/* Edit Profile Modal */}
         {showEditModal && (
-          <div className="overlay" onClick={() => !savingEdit && setShowEditModal(false)}>
+          <div className="overlay" onClick={() => setShowEditModal(false)}>
             <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
               <h2>Edit Trainer Profile</h2>
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  setSavingEdit(true);
+                  const trainerId = t.id;
+                  const prevSelected = t;
+                  const prevDetailCache = queryClient.getQueryData(['admin-trainer', String(trainerId)]);
+                  const prevListCache = queryClient.getQueryData(['admin-trainers']);
+                  const selectedCourseObj = coursesList.find(
+                    (c) => String(c.id) === String(editForm.domain_id)
+                  );
+                  const nextName = editForm.name.trim();
+                  const payload = {
+                    name: nextName,
+                    designation: editForm.designation.trim(),
+                    department_name: editForm.department_name.trim(),
+                    domain_id: editForm.domain_id ? parseInt(editForm.domain_id, 10) : null,
+                    email: editForm.email.trim(),
+                    phone: editForm.phone.trim(),
+                    joined: editForm.joined || null,
+                    experience: editForm.experience.trim() === '' ? null : editForm.experience.trim(),
+                  };
+                  const optimisticTrainer = {
+                    ...t,
+                    full_name: nextName || t.full_name,
+                    designation: payload.designation,
+                    department_name: payload.department_name,
+                    domain_id: payload.domain_id,
+                    domain_name: selectedCourseObj ? selectedCourseObj.name : '',
+                    email: payload.email,
+                    phone: payload.phone,
+                    joined: payload.joined,
+                    experience:
+                      payload.experience === null || Number.isNaN(Number(payload.experience))
+                        ? null
+                        : Number(payload.experience),
+                  };
+
+                  // Close modal & update UI + caches immediately (save runs in background)
+                  setShowEditModal(false);
+                  setSelectedTrainer(optimisticTrainer);
+                  queryClient.setQueryData(['admin-trainer', String(trainerId)], optimisticTrainer);
+                  queryClient.setQueryData(['admin-trainers'], (old) => {
+                    const list = Array.isArray(old) ? old : old?.results;
+                    if (!Array.isArray(list)) return old;
+                    const next = list.map((item) => (item.id === trainerId ? optimisticTrainer : item));
+                    return Array.isArray(old) ? next : { ...old, results: next };
+                  });
+
                   try {
-                    const updated = await fetchWithAuth(`/api/admin/trainers/${t.id}/`, {
+                    const updated = await fetchWithAuth(`/api/admin/trainers/${trainerId}/`, {
                       method: 'PATCH',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        name: editForm.name.trim(),
-                        designation: editForm.designation.trim(),
-                        department_name: editForm.department_name.trim(),
-                        domain_id: editForm.domain_id ? parseInt(editForm.domain_id, 10) : null,
-                        email: editForm.email.trim(),
-                        phone: editForm.phone.trim(),
-                        joined: editForm.joined || null,
-                        experience: editForm.experience.trim() === '' ? null : editForm.experience.trim(),
-                      }),
+                      body: JSON.stringify(payload),
                     });
                     setSelectedTrainer(updated);
-                    queryClient.setQueryData(['admin-trainer', String(t.id)], updated);
-                    queryClient.invalidateQueries({ queryKey: ['admin-trainers'] });
+                    queryClient.setQueryData(['admin-trainer', String(trainerId)], updated);
+                    queryClient.setQueryData(['admin-trainers'], (old) => {
+                      const list = Array.isArray(old) ? old : old?.results;
+                      if (!Array.isArray(list)) return old;
+                      const next = list.map((item) => (item.id === trainerId ? updated : item));
+                      return Array.isArray(old) ? next : { ...old, results: next };
+                    });
                     queryClient.invalidateQueries({ queryKey: ['trainer-profile'] });
-                    setShowEditModal(false);
                   } catch (err) {
+                    setSelectedTrainer(prevSelected);
+                    queryClient.setQueryData(['admin-trainer', String(trainerId)], prevDetailCache);
+                    queryClient.setQueryData(['admin-trainers'], prevListCache);
                     dialog.alert({
                       title: 'Update Failed',
-                      message: err.message || 'Could not update trainer profile.',
+                      message: err.message || 'Could not update trainer profile. Changes were reverted.',
                       tone: 'error',
                     });
-                  } finally {
-                    setSavingEdit(false);
                   }
                 }}
               >
@@ -796,13 +855,12 @@ export default function Trainers() {
                   <button
                     type="button"
                     className="btn ghost"
-                    disabled={savingEdit}
                     onClick={() => setShowEditModal(false)}
                   >
                     Cancel
                   </button>
-                  <button type="submit" className="btn" disabled={savingEdit}>
-                    {savingEdit ? 'Saving...' : 'Save Changes'}
+                  <button type="submit" className="btn">
+                    Save Changes
                   </button>
                 </div>
               </form>
