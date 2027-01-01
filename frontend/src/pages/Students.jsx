@@ -31,6 +31,14 @@ export default function Students() {
   const highlightId = searchParams.get('highlight');
   const highlightName = searchParams.get('highlightName');
 
+  useEffect(() => {
+    const paramStatus = searchParams.get('status');
+    if (paramStatus) {
+      setStatusTabFilter(paramStatus);
+      setCurrentPage(1);
+    }
+  }, [searchParams]);
+
   const isHighlightedStudent = (s) => {
     if (highlightId && String(s.id) === String(highlightId)) return true;
     if (highlightName) {
@@ -225,6 +233,11 @@ export default function Students() {
     // Close modal & update UI + cache immediately for instant UX
     setStudents((prev) => [optimisticStudent, ...prev]);
     patchCacheList((list) => [optimisticStudent, ...list]);
+    setSearch('');
+    setCourseFilter('ALL');
+    setSelectedTrainerId('ALL');
+    setStatusTabFilter(isTrainer ? 'pending_verification' : 'ALL');
+    setCurrentPage(1);
     setShowAddModal(false);
     setFormData({
       name: '',
@@ -278,8 +291,16 @@ export default function Students() {
             : list.map((s) => (s.id === studentId ? { ...s, status: 'active' } : s));
 
         // Update UI & cache immediately without waiting for network
+        const remainingPendingAfter = prevStudents.filter(
+          (s) => s.id !== studentId && s.status === 'pending_verification'
+        ).length;
         setConfirmDialog(null);
+        setSelectedStudent((curr) => (curr && curr.id === studentId ? null : curr));
         setStudents((prev) => updateList(prev));
+        if (statusTabFilter === 'pending_verification' && remainingPendingAfter === 0) {
+          setStatusTabFilter('ALL');
+          setCurrentPage(1);
+        }
         queryClient.setQueryData(['students'], (old) => {
           const list = Array.isArray(old) ? old : old?.results;
           if (!Array.isArray(list)) return old;
@@ -1145,7 +1166,7 @@ export default function Students() {
                   )}
 
                   <th style={{ padding: '11px 8px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 115, textAlign: 'center', whiteSpace: 'nowrap' }}>TODAY</th>
-                  <th style={{ padding: '11px 16px 11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 145, textAlign: 'right', whiteSpace: 'nowrap' }}>ACTION</th>
+                  <th style={{ padding: '11px 16px 11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 225, textAlign: 'right', whiteSpace: 'nowrap' }}>ACTION</th>
                 </tr>
               </thead>
               <tbody>
@@ -1168,7 +1189,13 @@ export default function Students() {
                         boxShadow: isRowHighlighted ? 'inset 3px 0 0 #d97706' : undefined,
                       }}
                       onMouseEnter={() => prefetchStudentDetail(s.id)}
-                      onClick={() => navigate(`/students/${s.id}`)}
+                      onClick={() => {
+                        if (!isTrainer && s.status === 'pending_verification') {
+                          setSelectedStudent(s);
+                        } else {
+                          navigate(`/students/${s.id}`);
+                        }
+                      }}
                     >
                       {/* STUDENT INFO */}
                       <td style={{ padding: '12px 12px 12px 16px', verticalAlign: 'middle' }}>
@@ -1331,22 +1358,39 @@ export default function Students() {
                           </span>
                         ) : (
                           <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, position: 'relative' }} onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="btn-action btn-action-primary"
-                              style={{ minWidth: 88 }}
-                              onMouseEnter={() => prefetchStudentDetail(s.id)}
-                      onClick={() => navigate(`/students/${s.id}`)}
-                              title={s.status === 'pending_verification' ? 'View student profile to verify or reject' : 'View student profile'}
-                            >
-                              {s.status === 'pending_verification' ? (
-                                <>
+                            {s.status === 'pending_verification' && !isTrainer ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-action"
+                                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)', minWidth: 70 }}
+                                  onClick={() => setSelectedStudent(s)}
+                                  title="Open details modal to review before verifying"
+                                >
                                   <Eye size={14} /> View
-                                </>
-                              ) : (
-                                'Profile →'
-                              )}
-                            </button>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-action btn-action-success"
+                                  style={{ minWidth: 78 }}
+                                  onClick={() => handleVerifyStudent(s.id, 'approve', s.full_name || s.name || s.username)}
+                                  title="Verify & Enroll this student"
+                                >
+                                  <CheckCheck size={14} /> Verify
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-action btn-action-primary"
+                                style={{ minWidth: 88 }}
+                                onMouseEnter={() => prefetchStudentDetail(s.id)}
+                                onClick={() => navigate(`/students/${s.id}`)}
+                                title="View student profile"
+                              >
+                                Profile →
+                              </button>
+                            )}
                             {!isTrainer && (
                               <>
                                 <button
@@ -1466,24 +1510,19 @@ export default function Students() {
           </div>
         )}
 
-        {/* STUDENT DETAILS MODAL */}
+        {/* STUDENT DETAILS / VERIFICATION MODAL */}
         {selectedStudent && (
           <div
+            className="overlay"
+            onClick={() => setSelectedStudent(null)}
+            role="dialog"
+            aria-modal="true"
             style={{
-              position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              background: 'rgba(31, 26, 51, 0.45)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              zIndex: 1000,
-              backdropFilter: 'blur(3px)',
               padding: 20,
             }}
-            onClick={() => setSelectedStudent(null)}
           >
             <div
               style={{
@@ -1575,6 +1614,37 @@ export default function Students() {
                   <span style={{ color: 'var(--muted)', display: 'block' }}>Assigned Trainer</span>
                   <b style={{ color: 'var(--accent)' }}>{selectedStudent.trainer_name || 'Unassigned'}</b>
                 </div>
+                <div>
+                  <span style={{ color: 'var(--muted)', display: 'block' }}>Status</span>
+                  <b style={{ color: selectedStudent.status === 'pending_verification' ? '#b45309' : 'var(--ok)', textTransform: 'capitalize' }}>
+                    {selectedStudent.status === 'pending_verification' ? 'Pending Verification' : (selectedStudent.status || 'Active')}
+                  </b>
+                </div>
+                {(selectedStudent.linkedin_url || selectedStudent.github_url || selectedStudent.resume_file || selectedStudent.resume_url || selectedStudent.resume) && (
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 6, borderTop: '1px solid var(--line)' }}>
+                    {selectedStudent.linkedin_url && (
+                      <a href={selectedStudent.linkedin_url} target="_blank" rel="noreferrer" className="btn-action" style={{ background: '#e0f2fe', color: '#0369a1', textDecoration: 'none' }}>
+                        LinkedIn ↗
+                      </a>
+                    )}
+                    {selectedStudent.github_url && (
+                      <a href={selectedStudent.github_url} target="_blank" rel="noreferrer" className="btn-action" style={{ background: '#f3f4f6', color: '#111827', textDecoration: 'none' }}>
+                        GitHub ↗
+                      </a>
+                    )}
+                    {(selectedStudent.resume_file || selectedStudent.resume_url || selectedStudent.resume) && (
+                      <a
+                        href={selectedStudent.resume || selectedStudent.resume_file || selectedStudent.resume_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn-action"
+                        style={{ background: 'var(--accent-soft)', color: 'var(--accent)', textDecoration: 'none' }}
+                      >
+                        <FileText size={13} /> View Resume ↗
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* ATTENDANCE SUMMARY CARDS */}
@@ -1658,6 +1728,75 @@ export default function Students() {
                   ))}
                 </div>
               )}
+
+              {/* MODAL FOOTER ACTIONS */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  marginTop: 22,
+                  paddingTop: 16,
+                  borderTop: '1px solid var(--line)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => {
+                    const targetId = selectedStudent.id;
+                    setSelectedStudent(null);
+                    navigate(`/students/${targetId}`);
+                  }}
+                >
+                  Open Full Profile →
+                </button>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {!isTrainer && selectedStudent.status === 'pending_verification' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-action btn-action-danger-ghost"
+                        style={{ height: 36, padding: '0 16px', borderRadius: 999 }}
+                        onClick={() =>
+                          handleVerifyStudent(
+                            selectedStudent.id,
+                            'reject',
+                            selectedStudent.full_name || selectedStudent.name || selectedStudent.username
+                          )
+                        }
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-action btn-action-success"
+                        style={{ height: 36, padding: '0 18px', borderRadius: 999, fontWeight: 700 }}
+                        onClick={() =>
+                          handleVerifyStudent(
+                            selectedStudent.id,
+                            'approve',
+                            selectedStudent.full_name || selectedStudent.name || selectedStudent.username
+                          )
+                        }
+                      >
+                        <CheckCheck size={15} /> Verify & Enroll
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => setSelectedStudent(null)}
+                    >
+                      Close
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}
