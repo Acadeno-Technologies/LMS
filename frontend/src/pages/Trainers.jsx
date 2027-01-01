@@ -154,47 +154,6 @@ export default function Trainers() {
       });
       setSelectedTrainer(data);
       setSearchParams({ id });
-
-      // Print exactly as requested in console
-      const studs = data.students || [];
-      const printOutput = [
-        data.full_name,
-        data.domain_name || 'Python Full Stack',
-        'Open workspace',
-        'Edit profile',
-        'Change login PIN',
-        'No file chosen',
-        'Designation',
-        data.designation || 'Add designation',
-        'Company mail',
-        data.email || 'Add company mail',
-        'Joined',
-        data.joined || 'Add join date',
-        'Phone',
-        data.phone || 'Add phone',
-        'Experience',
-        data.experience ? `${data.experience} years` : 'Add experience',
-        'Delete trainer',
-        'Students handled',
-        studs.length,
-        'Pending',
-        0,
-        'In progress',
-        0,
-        'Completed',
-        0,
-        'Overdue',
-        0,
-        'Tasks',
-        'Add task',
-        'No tasks assigned yet. Add a task with a deadline for this trainer.',
-        'Students handled',
-        `${studs.length} in ${data.domain_name || 'General'}`,
-        '',
-        ...studs.map((s) => `${s.initials}\n${s.name}\n${s.track}\n`).join('\n')
-      ].join('\n');
-
-      console.log('=== [TRAINER PROFILE DATA] ===\n' + printOutput);
     } catch (err) {
       alert(err.message || 'Error opening trainer');
     } finally {

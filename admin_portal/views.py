@@ -412,6 +412,56 @@ class AdminCourseDetailView(generics.RetrieveUpdateDestroyAPIView):
 # SYLLABUS OPERATIONS
 # ============================================================
 
+class AdminCourseDurationCreateView(APIView):
+    """
+    POST /api/admin/courses/<pk>/durations/
+    Creates (or retrieves) a custom month track (1-36 months) for a course.
+    Course fee amount defaults to None (empty) unless explicitly provided.
+    """
+    permission_classes = [IsTrainerOrAdmin]
+
+    def post(self, request, pk):
+        course = Course.objects.filter(pk=pk).first()
+        if not course:
+            return Response({'error': 'Course not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        raw_months = request.data.get('months') or request.data.get('duration') or request.data.get('duration_months')
+        try:
+            months = int(raw_months)
+        except (TypeError, ValueError):
+            return Response({'error': 'Months must be a valid whole number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if months < 1 or months > 36:
+            return Response({'error': 'Months must be between 1 and 36.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_fee = request.data.get('fee_amount')
+        fee_amount = None
+        if raw_fee not in (None, ''):
+            try:
+                fee_amount = Decimal(str(raw_fee))
+                if fee_amount < 0:
+                    return Response({'error': 'Fee amount cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+            except Exception:
+                return Response({'error': 'Invalid fee amount.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cd, created = CourseDuration.objects.get_or_create(
+            course=course,
+            months=months,
+            defaults={'fee_amount': fee_amount},
+        )
+        return Response(
+            {
+                'id': cd.id,
+                'course_id': course.id,
+                'months': cd.months,
+                'fee_amount': float(cd.fee_amount) if cd.fee_amount is not None else None,
+                'syllabus_doc_url': cd.syllabus_doc_url or '',
+                'created': created,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
 class AdminSyllabusListCreateView(generics.ListCreateAPIView):
     """
     GET  /api/admin/syllabus/?domain=<id>&duration=<months> - List modules
@@ -457,16 +507,18 @@ class AdminSyllabusListCreateView(generics.ListCreateAPIView):
             or self.request.data.get('course_name')
         )
 
-        # 3. Extract duration months
+        # 3. Extract duration months (supports any custom month 1-36)
+        raw_duration_param = (
+            self.request.data.get('duration_months')
+            or self.request.data.get('months')
+            or self.request.data.get('duration')
+        )
+        explicit_duration = raw_duration_param not in (None, '')
         try:
-            duration_months = int(
-                self.request.data.get('duration_months')
-                or self.request.data.get('months')
-                or self.request.data.get('duration')
-                or 6
-            )
+            duration_months = int(raw_duration_param or 6)
         except (ValueError, TypeError):
             duration_months = 6
+        duration_months = max(1, min(36, duration_months))
 
         # Find the Course
         crs = None
@@ -484,16 +536,17 @@ class AdminSyllabusListCreateView(generics.ListCreateAPIView):
                 if not crs:
                     crs = Course.objects.filter(name__icontains=name_str).first()
 
-        # If course still not found, check if title mentions a course name (e.g. "Python Full Stack · 6-month syllabus")
+        # If course still not found, check if title mentions a course name
         title = self.request.data.get('title', '')
         if not crs and title:
             for existing_crs in Course.objects.all():
                 if existing_crs.name.lower() in title.lower():
                     crs = existing_crs
-                    if '3' in title:
-                        duration_months = 3
-                    elif '6' in title:
-                        duration_months = 6
+                    if not explicit_duration:
+                        if '3' in title:
+                            duration_months = 3
+                        elif '6' in title:
+                            duration_months = 6
                     break
 
         # Fallback to the first course if none found
@@ -504,11 +557,10 @@ class AdminSyllabusListCreateView(generics.ListCreateAPIView):
         if not crs:
             crs = Course.objects.create(name='General Course', category='Development')
 
-        # Get or create CourseDuration
+        # Get or create CourseDuration (fee amount stays empty unless explicitly set)
         cd = CourseDuration.objects.filter(course=crs, months=duration_months).first()
         if not cd:
-            fee = Decimal('45000.00') if duration_months == 6 else Decimal('30000.00')
-            cd = CourseDuration.objects.create(course=crs, months=duration_months, fee_amount=fee)
+            cd = CourseDuration.objects.create(course=crs, months=duration_months, fee_amount=None)
 
         module = serializer.save(course_duration=cd)
         self._save_topics(module)
@@ -897,7 +949,13 @@ class StudentAssignSyllabusView(APIView):
         if not _trainer_can_access_student(request.user, student):
             return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
-        duration_months = int(request.data.get('duration') or 6)
+        try:
+            duration_months = int(request.data.get('duration') or 6)
+        except (TypeError, ValueError):
+            return Response({'error': 'Duration must be a valid whole number of months.'}, status=status.HTTP_400_BAD_REQUEST)
+        if duration_months < 1 or duration_months > 36:
+            return Response({'error': 'Duration must be between 1 and 36 months.'}, status=status.HTTP_400_BAD_REQUEST)
+
         course_id = request.data.get('course_id') or (student.course_id if student.course else None)
 
         if not course_id:
@@ -907,20 +965,24 @@ class StudentAssignSyllabusView(APIView):
         if not course:
             return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Update enrollment duration
+        # Update enrollment duration (fee amount stays empty unless explicitly set)
         cd = CourseDuration.objects.filter(course=course, months=duration_months).first()
         if not cd:
-            fee = Decimal('45000.00') if duration_months == 6 else Decimal('30000.00')
-            cd = CourseDuration.objects.create(course=course, months=duration_months, fee_amount=fee)
+            cd = CourseDuration.objects.create(course=course, months=duration_months, fee_amount=None)
+
+        # Fetch template modules for this duration before replacing existing student modules
+        from accounts.models import StudentCustomModule, StudentCustomTopic
+        template_modules = Module.objects.filter(course_duration=cd).prefetch_related('topics').order_by('sort_order', 'id')
+        if not template_modules.exists():
+            return Response(
+                {'error': f'No syllabus modules found for the {duration_months}-month track yet. Add modules in Syllabus first.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         enr = student.enrollments.first()
         if enr:
             enr.course_duration = cd
             enr.save(update_fields=['course_duration'])
-
-        # Fetch template modules for this duration
-        from accounts.models import StudentCustomModule, StudentCustomTopic
-        template_modules = Module.objects.filter(course_duration=cd).prefetch_related('topics').order_by('sort_order', 'id')
 
         # Replace or seed custom modules
         StudentCustomModule.objects.filter(student=student).delete()

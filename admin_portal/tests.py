@@ -544,3 +544,55 @@ class AdminPortalAPITests(TestCase):
             self.client.patch('/api/trainer/profile/', {'name': 'Hacked'}, format='json').status_code,
             status.HTTP_403_FORBIDDEN,
         )
+
+    def test_custom_month_duration_empty_fee_and_assign_safety(self):
+        # 1. Admin creates a custom 4-month track without specifying fee -> fee_amount is None
+        self.client.force_authenticate(user=self.admin)
+        dur_res = self.client.post(f'/api/admin/courses/{self.course.id}/durations/', {
+            'months': 4,
+        }, format='json')
+        self.assertEqual(dur_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(dur_res.data['months'], 4)
+        self.assertIsNone(dur_res.data['fee_amount'])
+
+        # Validation: out-of-range months rejected
+        bad_dur = self.client.post(f'/api/admin/courses/{self.course.id}/durations/', {
+            'months': 0,
+        }, format='json')
+        self.assertEqual(bad_dur.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. Course serializer lists the new custom duration with fee_amount=None
+        crs_res = self.client.get(f'/api/admin/courses/{self.course.id}/')
+        self.assertEqual(crs_res.status_code, status.HTTP_200_OK)
+        custom_d = next(d for d in crs_res.data['durations'] if d['months'] == 4)
+        self.assertIsNone(custom_d['fee_amount'])
+
+        # 3. Trainer cannot wipe student modules by assigning an empty custom track
+        self.client.force_authenticate(user=self.trainer_user)
+        empty_assign = self.client.post(f'/api/students/{self.student.id}/assign-syllabus/', {
+            'duration': 4,
+            'course_id': self.course.id,
+        }, format='json')
+        self.assertEqual(empty_assign.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. Adding a module to a custom 9-month track creates CourseDuration with empty fee
+        self.client.force_authenticate(user=self.admin)
+        mod_res = self.client.post('/api/admin/syllabus/', {
+            'course_id': self.course.id,
+            'duration_months': 9,
+            'title': 'Advanced Cloud 6 Labs',  # "6" in title must NOT override explicit 9 months
+            'weeks': 3,
+            'order': 1,
+        }, format='json')
+        self.assertIn(mod_res.status_code, (status.HTTP_200_OK, status.HTTP_201_CREATED))
+        cd9 = CourseDuration.objects.get(course=self.course, months=9)
+        self.assertIsNone(cd9.fee_amount)
+
+        # 5. Now trainer can assign the populated 9-month track to the student
+        self.client.force_authenticate(user=self.trainer_user)
+        ok_assign = self.client.post(f'/api/students/{self.student.id}/assign-syllabus/', {
+            'duration': 9,
+            'course_id': self.course.id,
+        }, format='json')
+        self.assertEqual(ok_assign.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok_assign.data['duration'], 9)

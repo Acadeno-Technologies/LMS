@@ -661,7 +661,7 @@ class StudentSerializer(serializers.ModelSerializer):
                 'paid_amount': float(getattr(f, 'paid_amount', f.net_amount)) if getattr(f, 'paid_amount', None) else float(f.net_amount or 0.0),
                 'status': getattr(f, 'status', 'Paid'),
             }
-        return {'total_amount': 45000.0, 'paid_amount': 45000.0, 'status': 'Paid'}
+        return {'total_amount': 0.0, 'paid_amount': 0.0, 'status': 'Not Set'}
 
     def get_mock_interviews(self, obj):
         mocks = sorted(

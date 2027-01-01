@@ -531,7 +531,7 @@ class AdminCourseSerializer(serializers.ModelSerializer):
             {
                 'id': d.id,
                 'months': d.months,
-                'fee_amount': float(d.fee_amount) if d.fee_amount else 0,
+                'fee_amount': float(d.fee_amount) if d.fee_amount is not None else None,
                 'syllabus_doc_url': d.syllabus_doc_url or '',
             }
             for d in sorted(obj.durations.all(), key=lambda x: x.months)
