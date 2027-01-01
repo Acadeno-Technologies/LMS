@@ -1253,16 +1253,50 @@ class TrainerCurrentOrListView(APIView):
                 except (InvalidOperation, ValueError, TypeError):
                     return Response({'detail': 'Experience must be a valid number.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Photo URL
-        photo_key = 'photo_url' if 'photo_url' in data else ('photo' if 'photo' in data else None)
-        if photo_key is not None:
-            photo_url = str(data.get(photo_key) or '').strip()
-            if photo_url and not (photo_url.startswith('https://') or photo_url.startswith('http://') or photo_url.startswith('/')):
-                return Response({'detail': 'Photo URL must start with http://, https://, or /.'}, status=status.HTTP_400_BAD_REQUEST)
-            if len(photo_url) > 255:
-                return Response({'detail': 'Photo URL must be 255 characters or fewer.'}, status=status.HTTP_400_BAD_REQUEST)
-            trainer.photo_url = photo_url
+        # Photo upload (multipart file) or Photo URL string
+        uploaded_photo = request.FILES.get('photo') or request.FILES.get('photo_file') or request.FILES.get('image')
+        if uploaded_photo is not None:
+            import os
+            import uuid
+            from django.conf import settings as django_settings
+            from django.core.files.storage import default_storage
+
+            allowed_exts = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
+            ext = os.path.splitext(uploaded_photo.name or '')[1].lower()
+            content_type = (getattr(uploaded_photo, 'content_type', '') or '').lower()
+            if ext not in allowed_exts or (content_type and not content_type.startswith('image/')):
+                return Response(
+                    {'detail': 'Please upload a valid image file (JPG, PNG, WEBP, or GIF).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            max_bytes = 2 * 1024 * 1024  # 2 MB
+            if uploaded_photo.size > max_bytes:
+                return Response(
+                    {'detail': 'Image size must be 2 MB or smaller.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            filename = f"trainer_photos/trainer_{trainer.id}_{uuid.uuid4().hex[:12]}{ext}"
+            saved_path = default_storage.save(filename, uploaded_photo)
+            media_url = f"{django_settings.MEDIA_URL.rstrip('/')}/{saved_path.lstrip('/')}"
+            abs_url = request.build_absolute_uri(media_url)
+            forwarded_proto = (request.META.get('HTTP_X_FORWARDED_PROTO') or '').split(',')[0].strip().lower()
+            if forwarded_proto == 'https' and abs_url.startswith('http://'):
+                abs_url = 'https://' + abs_url[len('http://'):]
+            if len(abs_url) > 255:
+                abs_url = media_url
+            trainer.photo_url = abs_url
             trainer_fields_to_save.append('photo_url')
+        else:
+            photo_key = 'photo_url' if 'photo_url' in data else ('photo' if 'photo' in data else None)
+            if photo_key is not None:
+                photo_url = str(data.get(photo_key) or '').strip()
+                if photo_url and not (photo_url.startswith('https://') or photo_url.startswith('http://') or photo_url.startswith('/')):
+                    return Response({'detail': 'Photo URL must start with http://, https://, or /.'}, status=status.HTTP_400_BAD_REQUEST)
+                if len(photo_url) > 255:
+                    return Response({'detail': 'Photo URL must be 255 characters or fewer.'}, status=status.HTTP_400_BAD_REQUEST)
+                trainer.photo_url = photo_url
+                trainer_fields_to_save.append('photo_url')
 
         with transaction.atomic():
             if user_fields_to_save:
