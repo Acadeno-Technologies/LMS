@@ -884,11 +884,13 @@ export default function Trainers() {
         <div className="overlay" onClick={() => setShowAddModal(false)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <h2>Add New Trainer</h2>
-            <form onSubmit={handleCreateTrainer}>
+            <form onSubmit={handleCreateTrainer} autoComplete="off">
               <div className="fld">
                 <label>Full Name</label>
                 <input
                   className="inp"
+                  name="trainer_full_name"
+                  autoComplete="off"
                   placeholder="Enter full name"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -900,6 +902,8 @@ export default function Trainers() {
                 <label>Username</label>
                 <input
                   className="inp"
+                  name="trainer_username"
+                  autoComplete="off"
                   placeholder="Enter username"
                   value={formData.username}
                   onChange={(e) => setFormData({ ...formData, username: e.target.value })}
@@ -912,6 +916,8 @@ export default function Trainers() {
                 <input
                   className="inp"
                   type="email"
+                  name="trainer_email"
+                  autoComplete="off"
                   placeholder="Enter email address"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -924,6 +930,8 @@ export default function Trainers() {
                 <input
                   className="inp"
                   type="password"
+                  name="trainer_password"
+                  autoComplete="new-password"
                   placeholder="Enter password (optional)"
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
