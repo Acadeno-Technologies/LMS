@@ -253,6 +253,11 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
         raw_name = raw_name.strip() if isinstance(raw_name, str) else ''
         if raw_name:
             validated_data['name'] = raw_name
+            if user and 'first_name' not in user_data and 'last_name' not in user_data:
+                parts = raw_name.split(' ', 1)
+                user.first_name = parts[0]
+                user.last_name = parts[1] if len(parts) > 1 else ''
+                user.save(update_fields=['first_name', 'last_name'])
         elif 'first_name' in user_data or 'last_name' in user_data or not (instance.name or '').strip():
             fallback_name = (user.get_full_name().strip() if user else '') or (user.username if user else '')
             if fallback_name:
@@ -476,6 +481,11 @@ class AdminStudentSerializer(serializers.ModelSerializer):
         raw_name = raw_name.strip() if isinstance(raw_name, str) else ''
         if raw_name:
             validated_data['name'] = raw_name
+            if user and 'first_name' not in user_data and 'last_name' not in user_data:
+                parts = raw_name.split(' ', 1)
+                user.first_name = parts[0]
+                user.last_name = parts[1] if len(parts) > 1 else ''
+                user.save(update_fields=['first_name', 'last_name'])
         elif 'first_name' in user_data or 'last_name' in user_data or not (instance.name or '').strip():
             fallback_name = (user.get_full_name().strip() if user else '') or (user.username if user else '')
             if fallback_name:
