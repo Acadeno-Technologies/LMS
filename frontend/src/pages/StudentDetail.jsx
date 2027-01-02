@@ -3166,18 +3166,18 @@ export default function StudentDetail() {
                 background: '#fff',
                 borderRadius: 20,
                 width: '100%',
-                maxWidth: 580,
-                padding: 28,
+                maxWidth: 680,
+                padding: '26px 32px',
                 boxShadow: 'var(--shadow)',
-                maxHeight: '90vh',
+                maxHeight: '92vh',
                 overflowY: 'auto',
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              <h2 style={{ fontSize: 20, marginBottom: 16 }}>Edit Student Information</h2>
-              <form onSubmit={handleUpdateStudent} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h2 style={{ fontSize: 21, marginBottom: 16 }}>Edit Student Information</h2>
+              <form onSubmit={handleUpdateStudent} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div>
-                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                     Full Name
                   </label>
                   <input
@@ -3185,37 +3185,37 @@ export default function StudentDetail() {
                     required
                     value={editForm.name}
                     onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                    style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       Email
                     </label>
                     <input
                       type="email"
                       value={editForm.email}
                       onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       Phone
                     </label>
                     <input
                       type="text"
                       value={editForm.phone}
                       onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                     Student Photo URL
                   </label>
                   <input
@@ -3223,19 +3223,19 @@ export default function StudentDetail() {
                     placeholder="images.unsplash.com/..."
                     value={editForm.photo_url}
                     onChange={(e) => setEditForm({ ...editForm, photo_url: e.target.value })}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                    style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       Course / Program
                     </label>
                     <select
                       value={editForm.course}
                       onChange={(e) => setEditForm({ ...editForm, course: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
                     >
                       <option value="">Select course...</option>
                       {coursesList.map((c) => (
@@ -3253,20 +3253,20 @@ export default function StudentDetail() {
                       type="date"
                       value={editForm.joined_on}
                       onChange={(e) => setEditForm({ ...editForm, joined_on: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1.5px solid rgba(108, 71, 255, 0.35)', background: '#fff' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1.5px solid rgba(108, 71, 255, 0.35)', background: '#fff' }}
                     />
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       Account Status
                     </label>
                     <select
                       value={editForm.status}
                       onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
                     >
                       <option value="active">Active</option>
                       <option value="paused">Paused</option>
@@ -3275,13 +3275,13 @@ export default function StudentDetail() {
                     </select>
                   </div>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       Placement Status
                     </label>
                     <select
                       value={editForm.placement_status}
                       onChange={(e) => setEditForm({ ...editForm, placement_status: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
                     >
                       <option value="in_training">In Training</option>
                       <option value="placement_ready">Placement Ready</option>
@@ -3292,9 +3292,9 @@ export default function StudentDetail() {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       LinkedIn URL
                     </label>
                     <input
@@ -3302,11 +3302,11 @@ export default function StudentDetail() {
                       placeholder="linkedin.com/in/username"
                       value={editForm.linkedin_url}
                       onChange={(e) => setEditForm({ ...editForm, linkedin_url: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                       GitHub URL
                     </label>
                     <input
@@ -3314,13 +3314,13 @@ export default function StudentDetail() {
                       placeholder="github.com/username"
                       value={editForm.github_url}
                       onChange={(e) => setEditForm({ ...editForm, github_url: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                      style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                     Portfolio Website URL
                   </label>
                   <input
@@ -3328,12 +3328,12 @@ export default function StudentDetail() {
                     placeholder="yourportfolio.com"
                     value={editForm.portfolio_url}
                     onChange={(e) => setEditForm({ ...editForm, portfolio_url: e.target.value })}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                    style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1px solid var(--line)' }}
                   />
                 </div>
 
                 <div>
-                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
                     Upload Resume (PDF, DOC, DOCX)
                   </label>
                   <label
