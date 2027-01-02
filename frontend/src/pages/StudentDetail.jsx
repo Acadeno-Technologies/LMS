@@ -109,6 +109,7 @@ export default function StudentDetail() {
     name: '',
     email: '',
     phone: '',
+    course: '',
     track: '',
     status: '',
     placement_status: '',
@@ -362,7 +363,7 @@ export default function StudentDetail() {
     enabled: Boolean(id),
   });
 
-  const { data: coursesList = [] } = useCourses({ enabled: activeTab === 'syllabus' });
+  const { data: coursesList = [] } = useCourses({ enabled: activeTab === 'syllabus' || showEditModal });
   const { data: allCourseSyllabus } = useSyllabus(student?.course, '', { enabled: activeTab === 'syllabus' });
 
   const studentCourseObj = coursesList.find((c) => String(c.id) === String(student?.course));
@@ -401,6 +402,7 @@ export default function StudentDetail() {
       name: queriedStudent.full_name || '',
       email: queriedStudent.email || '',
       phone: queriedStudent.phone || '',
+      course: queriedStudent.course ? String(queriedStudent.course) : '',
       track: queriedStudent.track || '',
       status: queriedStudent.status || 'active',
       placement_status: queriedStudent.placement_status || 'in_training',
@@ -787,6 +789,7 @@ export default function StudentDetail() {
         name: editForm.name.trim(),
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
+        course: editForm.course ? Number(editForm.course) : null,
         track: editForm.track.trim(),
         status: editForm.status,
         placement_status: editForm.placement_status,
@@ -801,7 +804,7 @@ export default function StudentDetail() {
       if (editForm.resume_file) {
         const formData = new FormData();
         Object.entries(fields).forEach(([key, val]) => {
-          formData.append(key, val);
+          formData.append(key, val === null ? '' : val);
         });
         formData.append('resume_file', editForm.resume_file);
         updated = await fetchWithAuth(`/api/students/${id}/`, {
@@ -821,6 +824,10 @@ export default function StudentDetail() {
         queryClient.setQueryData(['student', String(id)], updated);
       }
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['mentor-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['trainer-attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['syllabus'] });
       setEditForm((prev) => ({ ...prev, resume_file: null }));
       alert('Student profile updated successfully!');
       setShowEditModal(false);
@@ -3194,6 +3201,38 @@ export default function StudentDetail() {
                     onChange={(e) => setEditForm({ ...editForm, photo_url: e.target.value })}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
                   />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                      Course / Program
+                    </label>
+                    <select
+                      value={editForm.course}
+                      onChange={(e) => setEditForm({ ...editForm, course: e.target.value })}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                    >
+                      <option value="">Select course...</option>
+                      {coursesList.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                      Specialization Track
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Full Stack Track"
+                      value={editForm.track}
+                      onChange={(e) => setEditForm({ ...editForm, track: e.target.value })}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
+                    />
+                  </div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>

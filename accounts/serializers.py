@@ -4,7 +4,10 @@ from django.contrib.auth import authenticate
 from django.db import models, transaction
 from django.utils import timezone
 from datetime import timedelta
-from .models import MentorProfile, Trainer, Student, Course, User, Attendance, Skill, StudentSkillRating
+from .models import (
+    MentorProfile, Trainer, TrainerCourse, Student, Course, CourseDuration,
+    Batch, Enrollment, User, Attendance, Skill, StudentSkillRating,
+)
 
 
 
@@ -788,13 +791,62 @@ class StudentSerializer(serializers.ModelSerializer):
             user.save()
             instance.email = user.email
 
+        old_course_id = instance.course_id
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
 
+        # Synchronize course/batch/duration with student enrollments when course changes
+        if 'course' in validated_data and instance.course_id != old_course_id and instance.course:
+            new_course = instance.course
+            batch = None
+            if instance.trainer:
+                TrainerCourse.objects.get_or_create(trainer=instance.trainer, course=new_course)
+                batch = Batch.objects.filter(trainer=instance.trainer, course=new_course).first()
+                if not batch:
+                    code = ''.join(w[0].upper() for w in new_course.name.split() if w)[:6] or 'COURSE'
+                    batch = Batch.objects.create(
+                        name=f"{code}-{timezone.localdate().year}-{instance.trainer.id}",
+                        course=new_course,
+                        trainer=instance.trainer,
+                        start_date=timezone.localdate(),
+                    )
+            else:
+                batch = Batch.objects.filter(course=new_course).first()
+
+            existing_enr = instance.enrollments.select_related('course_duration').first()
+            preferred_months = existing_enr.course_duration.months if existing_enr and existing_enr.course_duration else 6
+            cd = (
+                CourseDuration.objects.filter(course=new_course, months=preferred_months).first()
+                or CourseDuration.objects.filter(course=new_course).first()
+            )
+            if not cd:
+                cd = CourseDuration.objects.create(course=new_course, months=preferred_months)
+
+            if existing_enr:
+                existing_enr.course = new_course
+                existing_enr.course_duration = cd
+                update_fields = ['course', 'course_duration']
+                if batch:
+                    existing_enr.batch = batch
+                    update_fields.append('batch')
+                existing_enr.save(update_fields=update_fields)
+            elif batch:
+                Enrollment.objects.create(
+                    student=instance,
+                    batch=batch,
+                    course=new_course,
+                    course_duration=cd,
+                    status='active' if instance.status == 'active' else 'pending',
+                )
+            if hasattr(instance, '_prefetched_objects_cache'):
+                instance._prefetched_objects_cache.pop('enrollments', None)
+
         # Synchronize course status with student enrollments
         if 'status' in validated_data:
             instance.enrollments.all().update(status=instance.status)
+            if hasattr(instance, '_prefetched_objects_cache'):
+                instance._prefetched_objects_cache.pop('enrollments', None)
 
         return instance
 
