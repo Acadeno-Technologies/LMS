@@ -110,7 +110,6 @@ export default function StudentDetail() {
     email: '',
     phone: '',
     course: '',
-    track: '',
     status: '',
     placement_status: '',
     photo_url: '',
@@ -403,7 +402,6 @@ export default function StudentDetail() {
       email: queriedStudent.email || '',
       phone: queriedStudent.phone || '',
       course: queriedStudent.course ? String(queriedStudent.course) : '',
-      track: queriedStudent.track || '',
       status: queriedStudent.status || 'active',
       placement_status: queriedStudent.placement_status || 'in_training',
       photo_url: queriedStudent.photo_url || '',
@@ -790,7 +788,6 @@ export default function StudentDetail() {
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
         course: editForm.course ? Number(editForm.course) : null,
-        track: editForm.track.trim(),
         status: editForm.status,
         placement_status: editForm.placement_status,
         photo_url: photoUrl,
@@ -1186,7 +1183,7 @@ export default function StudentDetail() {
                     <h1 style={{ fontSize: 26, color: 'var(--ink)' }}>{student.full_name}</h1>
                   </div>
                   <div style={{ fontSize: 14, color: 'var(--muted)', marginTop: 2 }}>
-                    {student.course_name || 'General Course'} · {student.track || 'Full Stack Track'}
+                    {student.course_name || 'General Course'}
                   </div>
                 </div>
 
@@ -2581,10 +2578,6 @@ export default function StudentDetail() {
                     <b>{student.course_name || 'General Program'}</b>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
-                    <span style={{ color: 'var(--muted)' }}>Specialization Track:</span>
-                    <b>{student.track || 'Full Stack Track'}</b>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
                     <span style={{ color: 'var(--muted)' }}>Course Duration:</span>
                     <b>{student.course_duration || '6 Months'}</b>
                   </div>
@@ -3203,36 +3196,22 @@ export default function StudentDetail() {
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                      Course / Program
-                    </label>
-                    <select
-                      value={editForm.course}
-                      onChange={(e) => setEditForm({ ...editForm, course: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
-                    >
-                      <option value="">Select course...</option>
-                      {coursesList.map((c) => (
-                        <option key={c.id} value={String(c.id)}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                      Specialization Track
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Full Stack Track"
-                      value={editForm.track}
-                      onChange={(e) => setEditForm({ ...editForm, track: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
-                    />
-                  </div>
+                <div>
+                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    Course / Program
+                  </label>
+                  <select
+                    value={editForm.course}
+                    onChange={(e) => setEditForm({ ...editForm, course: e.target.value })}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                  >
+                    <option value="">Select course...</option>
+                    {coursesList.map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>

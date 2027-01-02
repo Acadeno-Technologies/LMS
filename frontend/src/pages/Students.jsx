@@ -65,7 +65,6 @@ export default function Students() {
     phone: '',
     trainer_id: '',
     course_id: '',
-    track: 'Full Stack Track',
     resume_url: '',
     resume_file: null,
     linkedin_url: '',
@@ -151,7 +150,6 @@ export default function Students() {
     const trimmedUsername = formData.username.trim() || trimmedName.toLowerCase().replace(/\s+/g, '.');
     const trimmedEmail = formData.email.trim();
     const trimmedPhone = formData.phone.trim();
-    const trimmedTrack = formData.track.trim();
     const selectedCourse = courses.find((c) => String(c.id) === String(formData.course_id));
     const selectedTrainer = trainers.find((t) => String(t.id) === String(formData.trainer_id));
 
@@ -174,7 +172,6 @@ export default function Students() {
     payload.append('phone', trimmedPhone);
     if (formData.trainer_id) payload.append('trainer_id', formData.trainer_id);
     if (formData.course_id) payload.append('course', formData.course_id);
-    payload.append('track', trimmedTrack);
     payload.append('resume_url', normalizedResumeUrl);
     payload.append('linkedin_url', normalizedLinkedinUrl);
     payload.append('github_url', normalizedGithubUrl);
@@ -209,7 +206,6 @@ export default function Students() {
       course: formData.course_id ? Number(formData.course_id) : null,
       domain_name: selectedCourse?.name || 'Course',
       course_name: selectedCourse?.name || 'Course',
-      track: trimmedTrack || 'Full Stack Track',
       trainer_id: formData.trainer_id ? Number(formData.trainer_id) : null,
       trainer_name: selectedTrainer?.full_name || selectedTrainer?.name || 'Faculty',
       status: isTrainer ? 'pending_verification' : 'active',
@@ -246,7 +242,6 @@ export default function Students() {
       phone: '',
       trainer_id: isTrainer ? formData.trainer_id : trainers[0]?.id || '',
       course_id: myTrainerCourseId || courses[0]?.id || '',
-      track: 'Full Stack Track',
       resume_url: '',
       resume_file: null,
       linkedin_url: '',
@@ -1165,7 +1160,7 @@ export default function Students() {
                   >
                     STUDENT {sortBy === 'name_asc' ? '↑' : sortBy === 'name_desc' ? '↓' : ''}
                   </th>
-                  <th style={{ padding: '11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', minWidth: 135, whiteSpace: 'nowrap' }}>COURSE & TRACK</th>
+                  <th style={{ padding: '11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', minWidth: 135, whiteSpace: 'nowrap' }}>COURSE</th>
                   <th style={{ padding: '11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 140, textAlign: 'center', whiteSpace: 'nowrap' }}>STATUS</th>
                   {!isTrainer && (
                     <th style={{ padding: '11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 85, whiteSpace: 'nowrap' }}>TRAINER</th>
@@ -1251,10 +1246,9 @@ export default function Students() {
                         </div>
                       </td>
 
-                      {/* COURSE & TRACK */}
+                      {/* COURSE */}
                       <td style={{ padding: '12px 10px', verticalAlign: 'middle' }}>
                         <div style={{ fontWeight: 600, color: 'var(--ink)', fontSize: 13, lineHeight: 1.3 }}>{s.course_name || 'General'}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{s.track || 'Full Stack'}</div>
                       </td>
 
                       {/* COURSE STATUS BADGE */}
@@ -1613,10 +1607,6 @@ export default function Students() {
                   <b>{selectedStudent.course_name || '—'}</b>
                 </div>
                 <div>
-                  <span style={{ color: 'var(--muted)', display: 'block' }}>Track</span>
-                  <b>{selectedStudent.track || '—'}</b>
-                </div>
-                <div>
                   <span style={{ color: 'var(--muted)', display: 'block' }}>Assigned Trainer</span>
                   <b style={{ color: 'var(--accent)' }}>{selectedStudent.trainer_name || 'Unassigned'}</b>
                 </div>
@@ -1919,36 +1909,21 @@ export default function Students() {
                   </div>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                      Course / Domain
-                    </label>
-                    <select
-                      value={formData.course_id}
-                      onChange={(e) => setFormData({ ...formData, course_id: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
-                    >
-                      {courses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                      Track
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.track}
-                      onChange={(e) => setFormData({ ...formData, track: e.target.value })}
-                      placeholder="e.g. React & Node"
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)' }}
-                    />
-                  </div>
+                <div>
+                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                    Course / Domain
+                  </label>
+                  <select
+                    value={formData.course_id}
+                    onChange={(e) => setFormData({ ...formData, course_id: e.target.value })}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                  >
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>

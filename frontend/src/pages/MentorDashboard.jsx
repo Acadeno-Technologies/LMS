@@ -887,7 +887,7 @@ export default function MentorDashboard() {
                   <thead>
                     <tr style={{ background: 'var(--surface-2)', borderBottom: '1px solid var(--line)', color: 'var(--muted)' }}>
                       <th style={{ padding: '11px 14px', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase' }}>Student</th>
-                      <th style={{ padding: '11px 14px', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase' }}>Course / Track</th>
+                      <th style={{ padding: '11px 14px', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase' }}>Course</th>
                       <th style={{ padding: '11px 14px', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', textAlign: 'center', width: 135 }}>Status</th>
                       <th style={{ padding: '11px 14px', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', textAlign: 'right' }}>Marking Action</th>
                     </tr>
@@ -922,7 +922,7 @@ export default function MentorDashboard() {
                               </div>
                             </td>
                             <td style={{ padding: '11px 14px', color: 'var(--ink)', fontSize: 13.5, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                              {s.track || s.course_name || 'General'}
+                              {s.course_name || 'General'}
                             </td>
                             <td style={{ padding: '11px 14px', textAlign: 'center', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                               <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
