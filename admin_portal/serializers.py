@@ -233,6 +233,13 @@ class AdminTrainerSerializer(serializers.ModelSerializer):
         user = instance.user
 
         if user:
+            if 'username' in user_data:
+                new_username = str(user_data.get('username') or '').strip()
+                if not new_username:
+                    raise serializers.ValidationError({'username': 'Username cannot be empty.'})
+                if User.objects.exclude(pk=user.pk).filter(username=new_username).exists():
+                    raise serializers.ValidationError({'username': 'This username is already taken.'})
+                user_data['username'] = new_username
             if new_email and new_email != user.email:
                 user.email = new_email
             for attr, value in user_data.items():

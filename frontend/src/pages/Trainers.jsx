@@ -86,6 +86,7 @@ export default function Trainers() {
   });
   const [editForm, setEditForm] = useState({
     name: '',
+    username: '',
     designation: '',
     department_name: '',
     domain_id: '',
@@ -338,6 +339,7 @@ export default function Trainers() {
   const openEditModalFor = (trainerObj) => {
     setEditForm({
       name: trainerObj.full_name || '',
+      username: trainerObj.username || '',
       designation: trainerObj.designation || '',
       department_name: trainerObj.department_name || '',
       domain_id: trainerObj.domain_id ? String(trainerObj.domain_id) : '',
@@ -452,6 +454,17 @@ export default function Trainers() {
               <h2 style={{ fontSize: 16 }}>Trainer Details</h2>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, fontSize: 13.5 }}>
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
+                <div className="small muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>Login Username</div>
+                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>
+                  {t.username || (
+                    <button className="addlink" onClick={() => openEditModalFor(t)}>
+                      Set username
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
                 <div className="small muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>Designation</div>
                 <div style={{ fontWeight: 600, color: 'var(--ink)' }}>
@@ -659,8 +672,10 @@ export default function Trainers() {
                     (c) => String(c.id) === String(editForm.domain_id)
                   );
                   const nextName = editForm.name.trim();
+                  const nextUsername = editForm.username.trim();
                   const payload = {
                     name: nextName,
+                    ...(nextUsername && nextUsername !== (t.username || '') ? { username: nextUsername } : {}),
                     designation: editForm.designation.trim(),
                     department_name: editForm.department_name.trim(),
                     domain_id: editForm.domain_id ? parseInt(editForm.domain_id, 10) : null,
@@ -672,6 +687,7 @@ export default function Trainers() {
                   const optimisticTrainer = {
                     ...t,
                     full_name: nextName || t.full_name,
+                    username: nextUsername || t.username,
                     designation: payload.designation,
                     department_name: payload.department_name,
                     domain_id: payload.domain_id,
@@ -723,14 +739,27 @@ export default function Trainers() {
                   }
                 }}
               >
-                <div className="fld">
-                  <label>Full Name</label>
-                  <input
-                    className="inp"
-                    required
-                    value={editForm.name}
-                    onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
-                  />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <div className="fld">
+                    <label>Full Name</label>
+                    <input
+                      className="inp"
+                      required
+                      value={editForm.name}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
+                    />
+                  </div>
+                  <div className="fld">
+                    <label>Login Username</label>
+                    <input
+                      className="inp"
+                      required
+                      autoComplete="off"
+                      placeholder="e.g. jishnu"
+                      value={editForm.username}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, username: e.target.value }))}
+                    />
+                  </div>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
                   <div className="fld">

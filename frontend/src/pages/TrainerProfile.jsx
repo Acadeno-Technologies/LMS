@@ -85,6 +85,25 @@ export default function TrainerProfile() {
       return '';
     });
     setAvatarLoadError(false);
+    // Keep top-right user chip in sync when profile was updated by an Admin
+    const nextFirst = profile.first_name || (profile.full_name || '').split(/\s+/)[0] || '';
+    const nextLast = profile.last_name ?? (profile.full_name || '').split(/\s+/).slice(1).join(' ');
+    const nextUsername = profile.username || '';
+    const nextEmail = profile.email || '';
+    if (
+      user &&
+      ((nextFirst && nextFirst !== user.first_name) ||
+        nextLast !== (user.last_name || '') ||
+        (nextUsername && nextUsername !== user.username) ||
+        (nextEmail && nextEmail !== user.email))
+    ) {
+      updateUser({
+        ...(nextFirst ? { first_name: nextFirst } : {}),
+        last_name: nextLast,
+        ...(nextUsername ? { username: nextUsername } : {}),
+        ...(nextEmail ? { email: nextEmail } : {}),
+      });
+    }
   }, [profile]);
 
   useEffect(() => {
