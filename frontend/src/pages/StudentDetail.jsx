@@ -110,6 +110,7 @@ export default function StudentDetail() {
     email: '',
     phone: '',
     course: '',
+    joined_on: '',
     status: '',
     placement_status: '',
     photo_url: '',
@@ -402,6 +403,7 @@ export default function StudentDetail() {
       email: queriedStudent.email || '',
       phone: queriedStudent.phone || '',
       course: queriedStudent.course ? String(queriedStudent.course) : '',
+      joined_on: queriedStudent.joined_on || '',
       status: queriedStudent.status || 'active',
       placement_status: queriedStudent.placement_status || 'in_training',
       photo_url: queriedStudent.photo_url || '',
@@ -788,6 +790,7 @@ export default function StudentDetail() {
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
         course: editForm.course ? Number(editForm.course) : null,
+        joined_on: editForm.joined_on || null,
         status: editForm.status,
         placement_status: editForm.placement_status,
         photo_url: photoUrl,
@@ -1433,9 +1436,22 @@ export default function StudentDetail() {
                   <b style={{ color: 'var(--accent)' }}>{student.trainer_name || 'Unassigned'}</b>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><Calendar size={14} /> Joined:</span>
-                  <span>{student.joined_on || 'Recently'}</span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 10px',
+                    borderRadius: 8,
+                    background: student.joined_on ? 'var(--accent-soft)' : '#fffbeb',
+                    border: student.joined_on ? '1px solid rgba(108, 71, 255, 0.22)' : '1px dashed #fcd34d',
+                    color: student.joined_on ? 'var(--accent-2)' : '#b45309',
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <Calendar size={13} />
+                  <span>Joined: {student.joined_on || 'Not set'}</span>
                 </div>
               </div>
 
@@ -2585,9 +2601,24 @@ export default function StudentDetail() {
                     <span style={{ color: 'var(--muted)' }}>Assigned Trainer:</span>
                     <b style={{ color: 'var(--accent)' }}>{student.trainer_name || 'Unassigned'}</b>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--muted)' }}>Enrolled Date:</span>
-                    <b>{student.joined_on || '—'}</b>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--muted)' }}>Joining Date:</span>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '3px 10px',
+                        borderRadius: 8,
+                        background: student.joined_on ? 'var(--accent-soft)' : '#fffbeb',
+                        color: student.joined_on ? 'var(--accent-2)' : '#b45309',
+                        border: student.joined_on ? '1px solid rgba(108, 71, 255, 0.2)' : '1px dashed #fcd34d',
+                        fontWeight: 700,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <Calendar size={12} /> {student.joined_on || 'Not set'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -3196,22 +3227,35 @@ export default function StudentDetail() {
                   />
                 </div>
 
-                <div>
-                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Course / Program
-                  </label>
-                  <select
-                    value={editForm.course}
-                    onChange={(e) => setEditForm({ ...editForm, course: e.target.value })}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
-                  >
-                    <option value="">Select course...</option>
-                    {coursesList.map((c) => (
-                      <option key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                      Course / Program
+                    </label>
+                    <select
+                      value={editForm.course}
+                      onChange={(e) => setEditForm({ ...editForm, course: e.target.value })}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                    >
+                      <option value="">Select course...</option>
+                      {coursesList.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
+                      Joining Date
+                    </label>
+                    <input
+                      type="date"
+                      value={editForm.joined_on}
+                      onChange={(e) => setEditForm({ ...editForm, joined_on: e.target.value })}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1.5px solid rgba(108, 71, 255, 0.35)', background: '#fff' }}
+                    />
+                  </div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>

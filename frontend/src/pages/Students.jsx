@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import Layout from '../components/Layout';
-import { Users, Search, FileText, ShieldCheck, CheckCheck, Clock, Ban, Trash2, Award, MoreHorizontal, ChevronLeft, ChevronRight, Eye, AlertTriangle, CheckCircle2, Plus } from 'lucide-react';
+import { Users, Search, FileText, ShieldCheck, CheckCheck, Clock, Ban, Trash2, Award, MoreHorizontal, ChevronLeft, ChevronRight, Eye, AlertTriangle, CheckCircle2, Plus, Calendar } from 'lucide-react';
 
 import { fetchWithAuth, getCachedData } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -65,6 +65,7 @@ export default function Students() {
     phone: '',
     trainer_id: '',
     course_id: '',
+    joined_on: new Date().toISOString().split('T')[0],
     resume_url: '',
     resume_file: null,
     linkedin_url: '',
@@ -172,6 +173,7 @@ export default function Students() {
     payload.append('phone', trimmedPhone);
     if (formData.trainer_id) payload.append('trainer_id', formData.trainer_id);
     if (formData.course_id) payload.append('course', formData.course_id);
+    if (formData.joined_on) payload.append('joined_on', formData.joined_on);
     payload.append('resume_url', normalizedResumeUrl);
     payload.append('linkedin_url', normalizedLinkedinUrl);
     payload.append('github_url', normalizedGithubUrl);
@@ -206,6 +208,7 @@ export default function Students() {
       course: formData.course_id ? Number(formData.course_id) : null,
       domain_name: selectedCourse?.name || 'Course',
       course_name: selectedCourse?.name || 'Course',
+      joined_on: formData.joined_on || new Date().toISOString().split('T')[0],
       trainer_id: formData.trainer_id ? Number(formData.trainer_id) : null,
       trainer_name: selectedTrainer?.full_name || selectedTrainer?.name || 'Faculty',
       status: isTrainer ? 'pending_verification' : 'active',
@@ -242,6 +245,7 @@ export default function Students() {
       phone: '',
       trainer_id: isTrainer ? formData.trainer_id : trainers[0]?.id || '',
       course_id: myTrainerCourseId || courses[0]?.id || '',
+      joined_on: new Date().toISOString().split('T')[0],
       resume_url: '',
       resume_file: null,
       linkedin_url: '',
@@ -1165,6 +1169,15 @@ export default function Students() {
                   {!isTrainer && (
                     <th style={{ padding: '11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 85, whiteSpace: 'nowrap' }}>TRAINER</th>
                   )}
+                  {!isTrainer && (
+                    <th
+                      style={{ padding: '11px 10px', fontWeight: 700, color: 'var(--accent)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 120, whiteSpace: 'nowrap', cursor: 'pointer' }}
+                      onClick={() => setSortBy('recent')}
+                      title="Click to sort by Joining Date (most recent first)"
+                    >
+                      JOINED {sortBy === 'recent' ? '↓' : ''}
+                    </th>
+                  )}
 
                   <th style={{ padding: '11px 8px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 115, textAlign: 'center', whiteSpace: 'nowrap' }}>TODAY</th>
                   <th style={{ padding: '11px 16px 11px 10px', fontWeight: 700, color: 'var(--muted)', fontSize: 11.5, letterSpacing: '0.03em', verticalAlign: 'middle', width: 225, textAlign: 'right', whiteSpace: 'nowrap' }}>ACTION</th>
@@ -1298,6 +1311,47 @@ export default function Students() {
                       {!isTrainer && (
                         <td style={{ padding: '12px 10px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                           <span style={{ fontWeight: 600, color: 'var(--accent)', fontSize: 13 }}>{s.trainer_name || 'Unassigned'}</span>
+                        </td>
+                      )}
+
+                      {/* JOINING DATE (Admin Highlight) */}
+                      {!isTrainer && (
+                        <td style={{ padding: '12px 10px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          {s.joined_on ? (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '4px 10px',
+                                borderRadius: 8,
+                                background: 'var(--accent-soft)',
+                                color: 'var(--accent-2)',
+                                border: '1px solid rgba(108, 71, 255, 0.2)',
+                                fontSize: 12,
+                                fontWeight: 700,
+                              }}
+                            >
+                              <Calendar size={12} /> {s.joined_on}
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '4px 9px',
+                                borderRadius: 8,
+                                background: '#fffbeb',
+                                color: '#b45309',
+                                border: '1px dashed #fcd34d',
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                              }}
+                            >
+                              Not set
+                            </span>
+                          )}
                         </td>
                       )}
 
@@ -1616,6 +1670,25 @@ export default function Students() {
                     {selectedStudent.status === 'pending_verification' ? 'Pending Verification' : (selectedStudent.status || 'Active')}
                   </b>
                 </div>
+                <div>
+                  <span style={{ color: 'var(--muted)', display: 'block' }}>Joining Date</span>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      marginTop: 2,
+                      padding: '3px 9px',
+                      borderRadius: 7,
+                      background: selectedStudent.joined_on ? 'var(--accent-soft)' : '#fffbeb',
+                      color: selectedStudent.joined_on ? 'var(--accent-2)' : '#b45309',
+                      fontWeight: 700,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <Calendar size={12} /> {selectedStudent.joined_on || 'Not set'}
+                  </span>
+                </div>
                 {(selectedStudent.linkedin_url || selectedStudent.github_url || selectedStudent.resume_file || selectedStudent.resume_url || selectedStudent.resume) && (
                   <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 6, borderTop: '1px solid var(--line)' }}>
                     {selectedStudent.linkedin_url && (
@@ -1909,21 +1982,34 @@ export default function Students() {
                   </div>
                 )}
 
-                <div>
-                  <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Course / Domain
-                  </label>
-                  <select
-                    value={formData.course_id}
-                    onChange={(e) => setFormData({ ...formData, course_id: e.target.value })}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
-                  >
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                      Course / Domain
+                    </label>
+                    <select
+                      value={formData.course_id}
+                      onChange={(e) => setFormData({ ...formData, course_id: e.target.value })}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--line)', background: '#fff' }}
+                    >
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 4 }}>
+                      Joining Date
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.joined_on}
+                      onChange={(e) => setFormData({ ...formData, joined_on: e.target.value })}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1.5px solid rgba(108, 71, 255, 0.35)', background: '#fff' }}
+                    />
+                  </div>
                 </div>
 
                 <div>

@@ -37,6 +37,7 @@ class StudentListSerializer(serializers.ModelSerializer):
             'trainer_name',
             'status',
             'placement_status',
+            'joined_on',
             'photo_url',
             'resume_url',
             'resume_file',

@@ -107,8 +107,11 @@ class StudentListAPIView(generics.ListCreateAPIView):
         # When a Trainer adds/enrolls a student, student is set to 'pending_verification'
         # When an Admin adds directly, student is set to 'active'
         status_val = StudentStatus.ACTIVE if is_admin else StudentStatus.PENDING_VERIFICATION
-        
-        student = serializer.save(status=status_val)
+        save_kwargs = {'status': status_val}
+        if not serializer.validated_data.get('joined_on'):
+            save_kwargs['joined_on'] = timezone.localdate()
+
+        student = serializer.save(**save_kwargs)
 
         # Handle direct trainer assignment + batch/course enrollment
         batch_id = self.request.data.get('batch_id') or self.request.data.get('batch')
