@@ -110,6 +110,7 @@ export default function StudentDetail() {
     email: '',
     phone: '',
     course: '',
+    course_type: 'offline',
     joined_on: '',
     status: '',
     placement_status: '',
@@ -403,6 +404,7 @@ export default function StudentDetail() {
       email: queriedStudent.email || '',
       phone: queriedStudent.phone || '',
       course: queriedStudent.course ? String(queriedStudent.course) : '',
+      course_type: queriedStudent.course_type || 'offline',
       joined_on: queriedStudent.joined_on || '',
       status: queriedStudent.status || 'active',
       placement_status: queriedStudent.placement_status || 'in_training',
@@ -790,6 +792,7 @@ export default function StudentDetail() {
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
         course: editForm.course ? Number(editForm.course) : null,
+        course_type: editForm.course_type || 'offline',
         joined_on: editForm.joined_on || null,
         status: editForm.status,
         placement_status: editForm.placement_status,
@@ -1185,8 +1188,23 @@ export default function StudentDetail() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <h1 style={{ fontSize: 26, color: 'var(--ink)' }}>{student.full_name}</h1>
                   </div>
-                  <div style={{ fontSize: 14, color: 'var(--muted)', marginTop: 2 }}>
-                    {student.course_name || 'General Course'}
+                  <div style={{ fontSize: 14, color: 'var(--muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span>{student.course_name || 'General Course'}</span>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        background: (student.course_type || 'offline') === 'online' ? '#e0f2fe' : '#f3f4f6',
+                        color: (student.course_type || 'offline') === 'online' ? '#0369a1' : '#374151',
+                        border: (student.course_type || 'offline') === 'online' ? '1px solid #bae6fd' : '1px solid #e5e7eb',
+                      }}
+                    >
+                      {(student.course_type || 'offline') === 'online' ? 'Online' : 'Offline'}
+                    </span>
                   </div>
                 </div>
 
@@ -2593,6 +2611,24 @@ export default function StudentDetail() {
                     <span style={{ color: 'var(--muted)' }}>Enrolled Program:</span>
                     <b>{student.course_name || 'General Program'}</b>
                   </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
+                    <span style={{ color: 'var(--muted)' }}>Course Type:</span>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '2px 10px',
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: (student.course_type || 'offline') === 'online' ? '#e0f2fe' : '#f3f4f6',
+                        color: (student.course_type || 'offline') === 'online' ? '#0369a1' : '#374151',
+                        border: (student.course_type || 'offline') === 'online' ? '1px solid #bae6fd' : '1px solid #e5e7eb',
+                      }}
+                    >
+                      {(student.course_type || 'offline') === 'online' ? 'Online' : 'Offline'}
+                    </span>
+                  </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
                     <span style={{ color: 'var(--muted)' }}>Course Duration:</span>
                     <b>{student.course_duration || '6 Months'}</b>
@@ -3255,6 +3291,39 @@ export default function StudentDetail() {
                       onChange={(e) => setEditForm({ ...editForm, joined_on: e.target.value })}
                       style={{ width: '100%', padding: '9px 13px', borderRadius: 8, border: '1.5px solid rgba(108, 71, 255, 0.35)', background: '#fff' }}
                     />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 6 }}>
+                    Course Type
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    {[
+                      { value: 'offline', label: 'Offline (In-Person)' },
+                      { value: 'online', label: 'Online' },
+                    ].map((opt) => {
+                      const active = (editForm.course_type || 'offline') === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setEditForm({ ...editForm, course_type: opt.value })}
+                          style={{
+                            padding: '9px 12px',
+                            borderRadius: 8,
+                            border: active ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                            background: active ? 'var(--accent-soft)' : '#fff',
+                            color: active ? 'var(--accent-2)' : 'var(--ink)',
+                            fontWeight: active ? 700 : 500,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

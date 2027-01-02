@@ -322,6 +322,7 @@ class AdminStudentSerializer(serializers.ModelSerializer):
             'intern_id',
             'domain_id',
             'domain_name',
+            'course_type',
             'mentor_id',
             'mentor_name',
             'track',

@@ -31,6 +31,7 @@ class StudentListSerializer(serializers.ModelSerializer):
             'phone',
             'course_name',
             'domain_name',
+            'course_type',
             'track',
             'batch_name',
             'trainer_id',

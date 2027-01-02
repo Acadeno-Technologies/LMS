@@ -65,6 +65,7 @@ export default function Students() {
     phone: '',
     trainer_id: '',
     course_id: '',
+    course_type: 'offline',
     joined_on: new Date().toISOString().split('T')[0],
     resume_url: '',
     resume_file: null,
@@ -173,6 +174,7 @@ export default function Students() {
     payload.append('phone', trimmedPhone);
     if (formData.trainer_id) payload.append('trainer_id', formData.trainer_id);
     if (formData.course_id) payload.append('course', formData.course_id);
+    payload.append('course_type', formData.course_type || 'offline');
     if (formData.joined_on) payload.append('joined_on', formData.joined_on);
     payload.append('resume_url', normalizedResumeUrl);
     payload.append('linkedin_url', normalizedLinkedinUrl);
@@ -208,6 +210,7 @@ export default function Students() {
       course: formData.course_id ? Number(formData.course_id) : null,
       domain_name: selectedCourse?.name || 'Course',
       course_name: selectedCourse?.name || 'Course',
+      course_type: formData.course_type || 'offline',
       joined_on: formData.joined_on || new Date().toISOString().split('T')[0],
       trainer_id: formData.trainer_id ? Number(formData.trainer_id) : null,
       trainer_name: selectedTrainer?.full_name || selectedTrainer?.name || 'Faculty',
@@ -245,6 +248,7 @@ export default function Students() {
       phone: '',
       trainer_id: isTrainer ? formData.trainer_id : trainers[0]?.id || '',
       course_id: myTrainerCourseId || courses[0]?.id || '',
+      course_type: 'offline',
       joined_on: new Date().toISOString().split('T')[0],
       resume_url: '',
       resume_file: null,
@@ -1262,6 +1266,24 @@ export default function Students() {
                       {/* COURSE */}
                       <td style={{ padding: '12px 10px', verticalAlign: 'middle' }}>
                         <div style={{ fontWeight: 600, color: 'var(--ink)', fontSize: 13, lineHeight: 1.3 }}>{s.course_name || 'General'}</div>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            marginTop: 4,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                            background: (s.course_type || 'offline') === 'online' ? '#e0f2fe' : '#f3f4f6',
+                            color: (s.course_type || 'offline') === 'online' ? '#0369a1' : '#374151',
+                            border: (s.course_type || 'offline') === 'online' ? '1px solid #bae6fd' : '1px solid #e5e7eb',
+                          }}
+                        >
+                          {(s.course_type || 'offline') === 'online' ? 'Online' : 'Offline'}
+                        </span>
                       </td>
 
                       {/* COURSE STATUS BADGE */}
@@ -1661,6 +1683,24 @@ export default function Students() {
                   <b>{selectedStudent.course_name || '—'}</b>
                 </div>
                 <div>
+                  <span style={{ color: 'var(--muted)', display: 'block' }}>Course Type</span>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      marginTop: 2,
+                      padding: '2px 9px',
+                      borderRadius: 999,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      background: (selectedStudent.course_type || 'offline') === 'online' ? '#e0f2fe' : '#f3f4f6',
+                      color: (selectedStudent.course_type || 'offline') === 'online' ? '#0369a1' : '#374151',
+                    }}
+                  >
+                    {(selectedStudent.course_type || 'offline') === 'online' ? 'Online' : 'Offline'}
+                  </span>
+                </div>
+                <div>
                   <span style={{ color: 'var(--muted)', display: 'block' }}>Assigned Trainer</span>
                   <b style={{ color: 'var(--accent)' }}>{selectedStudent.trainer_name || 'Unassigned'}</b>
                 </div>
@@ -2009,6 +2049,39 @@ export default function Students() {
                       onChange={(e) => setFormData({ ...formData, joined_on: e.target.value })}
                       style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1.5px solid rgba(108, 71, 255, 0.35)', background: '#fff' }}
                     />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-2)', display: 'block', marginBottom: 6 }}>
+                    Course Type
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    {[
+                      { value: 'offline', label: 'Offline (In-Person)' },
+                      { value: 'online', label: 'Online' },
+                    ].map((opt) => {
+                      const active = (formData.course_type || 'offline') === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, course_type: opt.value })}
+                          style={{
+                            padding: '9px 12px',
+                            borderRadius: 8,
+                            border: active ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                            background: active ? 'var(--accent-soft)' : '#fff',
+                            color: active ? 'var(--accent-2)' : 'var(--ink)',
+                            fontWeight: active ? 700 : 500,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

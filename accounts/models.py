@@ -37,6 +37,11 @@ class PlacementStatus(models.TextChoices):
     PLACED = 'placed', 'Placed'
 
 
+class CourseType(models.TextChoices):
+    ONLINE = 'online', 'Online'
+    OFFLINE = 'offline', 'Offline'
+
+
 class InterviewStatus(models.TextChoices):
     SCHEDULED = 'scheduled', 'Scheduled'
     ATTENDED = 'attended', 'Attended'
@@ -597,6 +602,11 @@ class Student(models.Model):
         null=True,
         blank=True,
         related_name='primary_students',
+    )
+    course_type = models.CharField(
+        max_length=15,
+        choices=CourseType.choices,
+        default=CourseType.OFFLINE,
     )
     track = models.CharField(max_length=100, blank=True)
 
